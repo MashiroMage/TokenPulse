@@ -1,0 +1,39 @@
+name: Sync Model Rates
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-rates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Sync new model rates from upstream registry
+        run: node rates-sync.cjs --update-repo
+
+      - name: Verify test suite
+        run: node --test
+
+      - name: Commit and push updated rates
+        run: |
+          if git diff --quiet pricing.js claude-pricing.js; then
+            echo "No new model rates to update."
+            exit 0
+          fi
+          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pricing.js claude-pricing.js
+          git commit -m "chore: sync newly released model rates"
+          git pull --rebase origin "$DEFAULT_BRANCH"
+          git push origin "HEAD:$DEFAULT_BRANCH"

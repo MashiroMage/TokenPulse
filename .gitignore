@@ -1,0 +1,17 @@
+/data/
+/.claude/
+/.codex/
+/.gemini/
+/.env
+/.env.*
+/node_modules/
+/coverage/
+*.log
+*.jsonl
+*.sqlite*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.csv
+*.zip

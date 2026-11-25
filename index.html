@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Token Pulse</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f9f75'/%3E%3Cpath d='M5 17h5l3-7 4 12 3-7 2 2h5' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f3f5f8;
+            --surface: #ffffff;
+            --surface-2: #f8f9fc;
+            --ink: #14171f;
+            --muted: #5e6675;
+            --faint: #8c95a6;
+            --line: #e4e7ee;
+            --line-strong: #cfd5e2;
+            --accent: #0f9f75;
+            --accent-soft: rgba(15, 159, 117, .11);
+            --accent-border: rgba(15, 159, 117, .28);
+            --up: #c2410c;
+            --up-soft: rgba(194, 65, 12, .1);
+            --up-border: rgba(194, 65, 12, .22);
+            --down: #0f9f75;
+            --down-soft: rgba(15, 159, 117, .1);
+            --down-border: rgba(15, 159, 117, .22);
+            --s-input: #2f6fed;
+            --s-cached: #8fb4fb;
+            --s-write: #a78bfa;
+            --s-output: #f59e0b;
+            --q-5h: var(--accent);
+            --q-7d: #2f6fed;
+            --warn-bg: #fff8ea;
+            --warn-border: #f3d9a4;
+            --warn-ink: #8a4b08;
+            --err-bg: #fef0f0;
+            --err-border: #f5c2c2;
+            --err-ink: #b42318;
+            --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 6px 20px -10px rgba(15, 23, 42, .08);
+            --shadow-hover: 0 2px 6px rgba(15, 23, 42, .05), 0 10px 24px -12px rgba(15, 23, 42, .12);
+            --radius: 16px;
+            --radius-sm: 10px;
+        }
+
+        body.claude {
+            --accent: #d9734e;
+            --accent-soft: rgba(217, 115, 78, .12);
+            --accent-border: rgba(217, 115, 78, .3);
+            --q-5h: #d9734e;
+        }
+
+        body.antigravity {
+            --accent: #4f46e5;
+            --accent-soft: rgba(79, 70, 229, .12);
+            --accent-border: rgba(79, 70, 229, .3);
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0c0e12;
+                --surface: #14181f;
+                --surface-2: #1a1f28;
+                --ink: #eef0f5;
+                --muted: #9aa3b2;
+                --faint: #6b7485;
+                --line: #232934;
+                --line-strong: #323a49;
+                --s-cached: #3b5d9e;
+                --up: #fb923c;
+                --up-soft: rgba(251, 146, 60, .14);
+                --up-border: rgba(251, 146, 60, .28);
+                --down: #34d399;
+                --down-soft: rgba(52, 211, 153, .14);
+                --down-border: rgba(52, 211, 153, .28);
+                --warn-bg: #271e10;
+                --warn-border: #4a371a;
+                --warn-ink: #f5c27a;
+                --err-bg: #2a1416;
+                --err-border: #532428;
+                --err-ink: #f49c94;
+                --shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 8px 24px -14px rgba(0, 0, 0, .6);
+                --shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .05), 0 10px 28px -14px rgba(0, 0, 0, .75);
+            }
+        }
+
+        * { box-sizing: border-box }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: radial-gradient(960px 360px at 14% -6%, var(--accent-soft), transparent 62%), var(--bg);
+            color: var(--ink);
+            font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+            -webkit-font-smoothing: antialiased
+        }
+
+        main { max-width: 1280px; margin: auto; padding: 24px 28px 44px }
+        [hidden] { display: none !important }
+        .claude-only, .antigravity-only { display: none }
+        body.claude .claude-only { display: revert }
+        body.claude .codex-only { display: none }
+        body.antigravity .antigravity-only { display: revert }
+        body.antigravity .codex-only { display: none }
+
+        button, input, select { font: inherit; color: inherit }
+
+        button, select {
+            cursor: pointer;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            padding: 0 12px;
+            height: 34px;
+            white-space: nowrap;
+            font-size: 13px;
+            font-weight: 500;
+            transition: background .15s, border-color .15s, color .15s, box-shadow .15s
+        }
+
+        button:hover:not(:disabled), select:hover:not(:disabled) {
+            border-color: var(--line-strong);
+            background: var(--surface-2);
+        }
+        button:active:not(:disabled) { transform: translateY(0.5px) }
+        button:disabled { cursor: default; opacity: .45 }
+
+        .lang-picker {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            padding: 0 10px;
+            height: 34px;
+            font-size: 13px;
+            transition: border-color .15s, background .15s
+        }
+
+        .lang-picker:hover { border-color: var(--line-strong); background: var(--surface-2) }
+        .lang-picker svg { width: 14px; height: 14px; color: var(--muted); flex: none }
+        .lang-picker select {
+            border: 0;
+            background: transparent;
+            padding: 0 2px 0 0;
+            height: 100%;
+            outline: none;
+        }
+        .lang-picker select:hover { background: transparent }
+        .lang-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
+
+        input {
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            padding: 0 10px;
+            height: 34px;
+            font-size: 13px;
+            min-width: 0;
+            transition: border-color .15s, background .15s
+        }
+        input:hover { border-color: var(--line-strong) }
+
+        input:focus, select:focus, button:focus-visible, .tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+        .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
+        .meta { color: var(--muted); font-size: 12px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px }
+        .sub { color: var(--muted); font-size: 12px }
+
+        /* Top bar */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 22px;
+            padding-bottom: 16px;
+            border-bottom: 1px solid var(--line);
+            flex-wrap: wrap
+        }
+        .brand { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+        .brand-title { display: flex; align-items: center; gap: 10px }
+        .logo-mark {
+            width: 30px;
+            height: 30px;
+            border-radius: 9px;
+            display: grid;
+            place-items: center;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            color: var(--accent);
+            flex: none;
+        }
+        .logo-mark svg { width: 17px; height: 17px; display: block }
+        .brand h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -.02em }
+        .tabs {
+            display: inline-flex;
+            padding: 3px;
+            gap: 2px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            box-shadow: var(--shadow)
+        }
+        .tabs a {
+            padding: 5px 15px;
+            border-radius: 9px;
+            color: var(--muted);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 13px;
+            transition: background .15s, color .15s, box-shadow .15s
+        }
+        .tabs a:hover:not([aria-current=page]) { color: var(--ink); background: var(--surface-2) }
+        .tabs a[aria-current=page] {
+            background: var(--accent);
+            color: #fff;
+            box-shadow: 0 2px 8px -2px var(--accent-border)
+        }
+        .right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--muted);
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+            height: 34px;
+            padding: 0 12px;
+            border-radius: 999px;
+            background: var(--surface);
+            border: 1px solid var(--line)
+        }
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+            animation: pulse-ring 2.4s ease-out infinite
+        }
+        .dot.off { background: var(--faint); box-shadow: none; animation: none }
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 var(--accent-border) }
+            70% { box-shadow: 0 0 0 6px transparent }
+            100% { box-shadow: 0 0 0 0 transparent }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .dot { animation: none }
+        }
+
+        #error, #notice {
+            display: none;
+            padding: 11px 16px;
+            border-radius: 12px;
+            margin-bottom: 16px;
+            font-size: 13px;
+            border: 1px solid transparent
+        }
+        #error { background: var(--err-bg); border-color: var(--err-border); color: var(--err-ink) }
+        #notice { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-ink) }
+
+        /* Panels */
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            margin-bottom: 16px;
+            overflow: hidden
+        }
+        .panelhead {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px 10px;
+            flex-wrap: wrap
+        }
+        .panelhead.ruled { padding: 14px 20px; border-bottom: 1px solid var(--line) }
+        h2 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -.01em }
+        .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+
+        /* Claude quota */
+        .quota { display: grid; grid-template-columns: 310px 1fr; gap: 8px }
+        .meters { padding: 14px 20px 20px; display: grid; gap: 16px; align-content: start }
+        .meter-head { display: flex; justify-content: space-between; align-items: baseline }
+        .meter-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.03em }
+        .track { height: 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-top: 7px }
+        .track span { display: block; height: 100%; width: 0; border-radius: 99px; transition: width .4s ease }
+        #desktopFiveHourBar { background: var(--q-5h) }
+        #desktopSevenDayBar { background: var(--q-7d) }
+        .track span.hot { background: var(--up) !important }
+        .quota-chart { padding: 8px 18px 12px 0; min-width: 0 }
+        .quota-chart svg { display: block; width: 100%; height: 190px }
+
+        /* Filters */
+        .filters { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px }
+        .range-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+        .supplier-filter {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: var(--muted)
+        }
+        .supplier-filter select { max-width: 200px; color: var(--ink) }
+        .segmented {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px;
+            gap: 2px;
+            height: 34px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 11px
+        }
+        .segmented button {
+            border: 0;
+            background: transparent;
+            height: 26px;
+            padding: 0 12px;
+            border-radius: 8px;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 500
+        }
+        .segmented button:hover:not(.active) { color: var(--ink); background: var(--surface-2) }
+        .segmented button.active {
+            background: var(--ink);
+            color: var(--bg);
+            font-weight: 600
+        }
+        .dates, .period { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px }
+        .period button { width: 32px; padding: 0; display: inline-grid; place-items: center; font-size: 15px }
+        #period { width: 146px }
+        .range-note { color: var(--faint); font-size: 12px; margin: 0 0 16px; display: flex; gap: 6px; flex-wrap: wrap }
+
+        /* KPI cards */
+        .cards { display: grid; grid-template-columns: 1.45fr repeat(3, 1fr); gap: 12px; margin-bottom: 16px }
+        body.claude .cards { grid-template-columns: 1.45fr repeat(4, 1fr) }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            padding: 18px 20px;
+            min-width: 0;
+            transition: border-color .18s, box-shadow .18s
+        }
+        .card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-hover) }
+        .card .label { font-size: 12px; font-weight: 500; color: var(--muted); display: flex; align-items: center; gap: 7px }
+        .card .label i { width: 8px; height: 8px; border-radius: 3px; display: inline-block }
+        .value {
+            font-size: 24px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -.03em;
+            line-height: 1.2;
+            margin: 8px 0 6px;
+            overflow: hidden;
+            text-overflow: ellipsis
+        }
+        .card.hero {
+            background: linear-gradient(135deg, var(--accent-soft), transparent 68%), var(--surface);
+            border-color: var(--accent-border)
+        }
+        .card.hero .value { font-size: 30px }
+        .hero-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap }
+        .hero-cost {
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--accent);
+            font-variant-numeric: tabular-nums;
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: var(--accent-soft)
+        }
+        .delta { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--faint) }
+        .card .delta:not(:empty) {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 7px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            background: var(--surface-2);
+            border: 1px solid var(--line)
+        }
+        .delta.up { color: var(--up) }
+        .card .delta.up:not(:empty) { background: var(--up-soft); border-color: var(--up-border) }
+        .delta.down { color: var(--down) }
+        .card .delta.down:not(:empty) { background: var(--down-soft); border-color: var(--down-border) }
+        #taskcount { margin-top: 4px }
+
+        /* Trend */
+        .trend-area { padding: 4px 12px 4px; overflow-x: auto }
+        .trend-area svg { display: block; height: 230px }
+        .trend-bar { cursor: pointer; outline: none }
+        .trend-bar rect:not(.hit) { transition: opacity .15s, filter .15s }
+        .trend-bar:hover rect:not(.hit), .trend-bar:focus-visible rect:not(.hit) { opacity: .82; filter: brightness(1.06) }
+        .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap }
+        .legend span { display: inline-flex; align-items: center; gap: 5px }
+        .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 3px }
+        .s-input { fill: var(--s-input); background: var(--s-input) }
+        .s-cached { fill: var(--s-cached); background: var(--s-cached) }
+        .s-write { fill: var(--s-write); background: var(--s-write) }
+        .s-output { fill: var(--s-output); background: var(--s-output) }
+        .q-5h { background: var(--q-5h) }
+        .q-7d { background: var(--q-7d) }
+        svg .grid { stroke: var(--line) }
+        svg .axis { fill: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums }
+        .statistics {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1px;
+            background: var(--line);
+            border-top: 1px solid var(--line)
+        }
+        .statistics > div { background: var(--surface); padding: 14px 20px; min-width: 0 }
+        .statistics .label { font-size: 12px; color: var(--muted) }
+        .stat-value { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; margin-top: 2px }
+        .stat-note { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+        details.history-table { border-top: 1px solid var(--line) }
+        details.history-table summary {
+            padding: 11px 20px;
+            cursor: pointer;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 500;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: background .15s, color .15s
+        }
+        details.history-table summary::-webkit-details-marker { display: none }
+        details.history-table summary::before { content: "▸"; font-size: 11px; color: var(--faint); transition: transform .15s }
+        details.history-table[open] summary::before { transform: rotate(90deg) }
+        details.history-table summary:hover { background: var(--surface-2); color: var(--ink) }
+        details.history-table[open] summary { border-bottom: 1px solid var(--line) }
+        details.history-table .scroll { max-height: 320px; overflow: auto }
+        .history-table th { position: sticky; top: 0; z-index: 1 }
+        .history-table tbody tr { cursor: pointer }
+
+        /* Tables */
+        .scroll { overflow-x: auto }
+        table { border-collapse: collapse; width: 100% }
+        th {
+            font-weight: 600;
+            color: var(--muted);
+            font-size: 11.5px;
+            letter-spacing: .02em;
+            text-transform: uppercase;
+            white-space: nowrap;
+            background: var(--surface-2);
+            text-align: left
+        }
+        th, td { padding: 11px 16px; border-bottom: 1px solid var(--line) }
+        tbody tr { transition: background .12s }
+        tbody tr:last-child td { border-bottom: 0 }
+        tbody tr:hover { background: var(--surface-2) }
+        .task { min-width: 220px; max-width: 400px }
+        .title { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+        .taskline { display: flex; align-items: center; gap: 7px; min-width: 0 }
+        .badge {
+            font-size: 11px;
+            font-weight: 600;
+            background: var(--accent-soft);
+            color: var(--accent);
+            border-radius: 999px;
+            padding: 1px 7px;
+            white-space: nowrap
+        }
+        .expand {
+            border: 0;
+            padding: 0;
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            display: inline-grid;
+            place-items: center;
+            background: transparent;
+            color: var(--muted);
+            flex: none
+        }
+        .expand:hover:not(:disabled) { background: var(--line); color: var(--ink) }
+        .child { background: var(--surface-2) }
+        .child td:first-child { box-shadow: inset 3px 0 0 var(--accent-border) }
+        .child .task { padding-left: 38px }
+        .child .title { font-weight: 500 }
+        .model { font-size: 12px; color: var(--muted); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+        .model-name { font-weight: 600; min-width: 190px }
+        .model-cost { font-weight: 650; color: var(--accent) }
+        .cost-detail { max-width: none }
+        .unpriced { color: var(--faint); font-weight: 400; font-size: 12px }
+        tfoot td { background: var(--surface-2); border-top: 1px solid var(--line) }
+        .empty { text-align: center; color: var(--muted); padding: 40px 20px }
+        #search { width: 240px }
+        .note {
+            padding: 12px 20px;
+            font-size: 12px;
+            line-height: 1.6;
+            color: var(--faint);
+            background: var(--surface-2);
+            border-top: 1px solid var(--line)
+        }
+        .note a { color: var(--muted); text-underline-offset: 2px }
+        .note a:hover { color: var(--ink) }
+
+        .empty-state { padding: 44px 24px; text-align: center }
+        .empty-state h2 { margin-bottom: 8px; font-size: 16px }
+        .empty-state p { color: var(--muted); max-width: 560px; margin: 0 auto; line-height: 1.65 }
+        .empty-state code {
+            background: var(--surface-2);
+            border: 1px solid var(--line);
+            padding: 2px 6px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            color: var(--ink)
+        }
+
+        footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 20px;
+            font-size: 12px;
+            color: var(--faint);
+            margin-top: 22px;
+            padding-top: 16px;
+            border-top: 1px solid var(--line)
+        }
+        footer .path { word-break: break-all; color: var(--muted) }
+        #stop {
+            border: 1px solid var(--line);
+            padding: 0 12px;
+            height: 30px;
+            border-radius: 8px;
+            background: var(--surface);
+            color: var(--muted);
+            font-size: 12px
+        }
+        #stop:hover:not(:disabled) {
+            background: var(--err-bg);
+            border-color: var(--err-border);
+            color: var(--err-ink)
+        }
+
+        @media (max-width: 1000px) {
+            .cards, body.claude .cards { grid-template-columns: repeat(2, 1fr) }
+            .card.hero { grid-column: 1 / -1 }
+            .quota { grid-template-columns: 1fr }
+            .quota-chart { padding: 0 12px 12px }
+        }
+
+        @media (max-width: 640px) {
+            main { padding: 16px 16px 32px }
+            .statistics { grid-template-columns: repeat(2, 1fr) }
+            #search { width: 100% }
+            .tools { width: 100% }
+            footer { flex-direction: column; gap: 10px }
+        }
+    </style>
+    <script src="/periods.js" defer></script>
+    <script src="/pricing.js" defer></script>
+    <script src="/claude-pricing.js" defer></script>
+    <script src="/antigravity-pricing.js" defer></script>
+    <script src="/app.js" defer></script>
+</head>
+
+<body>
+    <main>
+        <div class="topbar">
+            <div class="brand">
+                <div class="brand-title">
+                    <span class="logo-mark" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2.5-6 4 12 2.5-6 2 2h5"/></svg>
+                    </span>
+                    <h1 id="pageTitle" data-i18n="appTitle">Token Pulse</h1>
+                </div>
+                <nav class="tabs" aria-label="Switch provider view" data-i18n-aria="navLabel">
+                    <a href="/codex" id="codexTab" aria-current="page">Codex</a>
+                    <a href="/claude" id="claudeTab">Claude</a>
+                    <a href="/antigravity" id="antigravityTab">Antigravity</a>
+                </nav>
+            </div>
+            <div class="right">
+                <div class="status"><span class="dot" id="dot"></span><span id="status">Loading…</span></div>
+                <label class="lang-picker" title="Language" data-i18n-title="langTitle">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>
+                    <select id="langSelect" aria-label="Language" data-i18n-aria="langAria">
+                        <option value="en">English</option>
+                        <option value="zh-CN">简体中文</option>
+                    </select>
+                </label>
+                <button id="pause" data-i18n="pause">Pause</button>
+                <button id="refresh" data-i18n="refresh">Refresh</button>
+                <button id="export" data-i18n="exportCsv">Export CSV</button>
+            </div>
+        </div>
+
+        <div id="error" role="alert"></div>
+        <div id="notice"></div>
+
+        <section class="panel" id="desktopUsage" hidden aria-label="Claude Subscription Quota" data-i18n-aria="quotaAria">
+            <div class="panelhead">
+                <h2 data-i18n="quotaTitle">Subscription Quota</h2>
+                <div class="legend"><span><i class="q-5h"></i><span data-i18n="fiveHour">5-Hour</span></span><span><i class="q-7d"></i><span data-i18n="sevenDay">7-Day</span></span><span class="sub" id="desktopUsageTime"></span></div>
+            </div>
+            <div class="quota">
+                <div class="meters">
+                    <div>
+                        <div class="meter-head"><span class="sub" data-i18n="fiveHourWindow">5-Hour Window</span><span class="meter-value" id="desktopFiveHour">—</span></div>
+                        <div class="track"><span id="desktopFiveHourBar"></span></div>
+                    </div>
+                    <div>
+                        <div class="meter-head"><span class="sub" data-i18n="sevenDayAll">7-Day · All Models</span><span class="meter-value" id="desktopSevenDay">—</span></div>
+                        <div class="track"><span id="desktopSevenDayBar"></span></div>
+                    </div>
+                    <div id="desktopCoworkLimit" hidden>
+                        <div class="meter-head"><span class="sub" data-i18n="coworkSevenDay">Cowork 7-Day</span><span class="meter-value" id="desktopCoworkSevenDay">—</span></div>
+                    </div>
+                    <span class="sub" data-i18n="quotaSharedNote">Shared across Claude Code, Cowork, etc. (desktop cache)</span>
+                </div>
+                <div class="quota-chart" id="quotaChart"></div>
+            </div>
+        </section>
+
+        <section class="panel empty-state" id="tokenEmpty" hidden>
+            <h2 id="tokenEmptyTitle">No Claude Token Logs Found</h2>
+            <p id="tokenEmptyDesc">Token details come only from local Claude Code session logs (<code>~/.claude/projects</code>). Cowork and web chats run in the cloud without local logs, so only the subscription quota above is shown.</p>
+        </section>
+
+        <div id="tokenSections">
+            <div class="filters">
+                <div class="range-filters">
+                    <div class="segmented" aria-label="Date range" data-i18n-aria="rangeAria">
+                        <button data-range="today" class="active" data-i18n="rangeToday">Today</button>
+                        <button data-range="week" data-i18n="rangeWeek">Last 7 Days</button>
+                        <button data-range="month" data-i18n="rangeMonth">This Month</button>
+                        <button data-range="all" data-i18n="rangeAll">All</button>
+                    </div>
+                    <label class="supplier-filter codex-only" for="supplier"><span data-i18n="supplierLabel">Provider</span>
+                        <select id="supplier">
+                            <option value="">All Providers</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="tools">
+                <div class="dates">
+                    <input type="date" id="from" aria-label="Start date" data-i18n-aria="fromAria"><span>–</span><input type="date" id="to" aria-label="End date" data-i18n-aria="toAria">
+                </div>
+                <div class="period">
+                    <select id="historyMode" aria-label="Jump period" data-i18n-aria="historyModeAria">
+                        <option value="day" data-i18n="unitDay">Day</option>
+                        <option value="week" data-i18n="unitWeek">Week</option>
+                        <option value="month" data-i18n="unitMonth">Month</option>
+                    </select>
+                    <button id="previousPeriod" aria-label="Previous period" data-i18n-aria="prevPeriodAria">‹</button>
+                    <input id="period" type="date" aria-label="Select period" data-i18n-aria="periodAria">
+                    <button id="nextPeriod" aria-label="Next period" data-i18n-aria="nextPeriodAria">›</button>
+                </div>
+                </div>
+            </div>
+            <p class="range-note"><span id="compareRange"></span> <span id="historyCoverage"></span></p>
+
+            <section class="cards" aria-label="Usage summary" data-i18n-aria="cardsAria">
+                <div class="card hero">
+                    <div class="label" data-i18n="totalTokens">Total Tokens</div>
+                    <div class="hero-row">
+                        <div class="value" id="total">—</div>
+                        <div class="hero-cost" id="heroCost" title="Estimated using official API rates" data-i18n-title="heroCostTitle">—</div>
+                    </div>
+                    <div class="sub"><span id="totalApprox"></span> <span class="delta" id="totalDelta"></span></div>
+                    <div class="sub" id="taskcount"></div>
+                </div>
+                <div class="card">
+                    <div class="label"><i class="s-input"></i><span data-i18n="input">Input</span></div>
+                    <div class="value" id="input">—</div>
+                    <span class="delta" id="inputDelta"></span>
+                </div>
+                <div class="card">
+                    <div class="label"><i class="s-cached"></i><span data-i18n="cacheRead">Cache Read</span></div>
+                    <div class="value" id="cached">—</div>
+                    <span class="sub" id="cacheRatio"></span> <span class="delta" id="cachedDelta"></span>
+                </div>
+                <div class="card claude-only">
+                    <div class="label"><i class="s-write"></i><span data-i18n="cacheWrite">Cache Write</span></div>
+                    <div class="value" id="cacheWrite">—</div>
+                    <span class="delta" id="cacheWriteDelta"></span>
+                </div>
+                <div class="card">
+                    <div class="label"><i class="s-output"></i><span data-i18n="output">Output</span></div>
+                    <div class="value" id="output">—</div>
+                    <span class="delta" id="outputDelta"></span>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panelhead">
+                    <h2 data-i18n="trendTitle">Trend</h2>
+                    <div class="tools">
+                        <div class="legend"><span><i class="s-input"></i><span data-i18n="input">Input</span></span><span><i class="s-cached"></i><span data-i18n="cacheRead">Cache Read</span></span><span class="claude-only"><i class="s-write"></i><span data-i18n="cacheWrite">Cache Write</span></span><span><i class="s-output"></i><span data-i18n="output">Output</span></span></div>
+                        <select id="trendMode" aria-label="Aggregation" data-i18n-aria="trendModeAria">
+                            <option value="day" data-i18n="byDay">Daily</option>
+                            <option value="week" data-i18n="byWeek">Weekly</option>
+                            <option value="month" data-i18n="byMonth">Monthly</option>
+                        </select>
+                        <button id="exportSummary" data-i18n="exportSummary">Export Summary</button>
+                    </div>
+                </div>
+                <div class="trend-area" id="trend"></div>
+                <div class="statistics" id="statistics"></div>
+                <details class="history-table">
+                    <summary data-i18n="periodBreakdown">Period Breakdown</summary>
+                    <div class="scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th data-i18n="colPeriod">Period</th>
+                                    <th class="num" data-i18n="totalTokens">Total Tokens</th>
+                                    <th class="num" data-i18n="input">Input</th>
+                                    <th class="num" data-i18n="cacheRead">Cache Read</th>
+                                    <th class="num claude-only" data-i18n="cacheWrite">Cache Write</th>
+                                    <th class="num" data-i18n="output">Output</th>
+                                    <th class="num" data-i18n="colDelta">Change</th>
+                                </tr>
+                            </thead>
+                            <tbody id="historyRows"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
+
+            <section class="panel">
+                <div class="panelhead ruled">
+                    <h2 data-i18n="tasksTitle">Tasks</h2>
+                    <div class="tools">
+                        <input id="search" type="search" placeholder="Search tasks, models, folders" aria-label="Search tasks" data-i18n-placeholder="searchPlaceholder" data-i18n-aria="searchAria">
+                        <select id="sort" aria-label="Sort by" data-i18n-aria="sortAria">
+                            <option value="tokens" data-i18n="sortTokens">By Usage</option>
+                            <option value="recent" data-i18n="sortRecent">By Recency</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-i18n="colTask">Task</th>
+                                <th class="num" data-i18n="colCost">Cost</th>
+                                <th data-i18n="colModel">Model</th>
+                                <th class="num" data-i18n="totalTokens">Total Tokens</th>
+                                <th class="num" data-i18n="input">Input</th>
+                                <th class="num" data-i18n="cacheRead">Cache Read</th>
+                                <th class="num claude-only" data-i18n="cacheWrite">Cache Write</th>
+                                <th class="num" data-i18n="output">Output</th>
+                                <th class="num" data-i18n="colLatest">Latest</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tasks">
+                            <tr><td colspan="9" class="empty" data-i18n="loading">Loading…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panelhead ruled">
+                    <h2 data-i18n="modelsTitle">Models & Cost</h2>
+                    <div class="tools">
+                        <span class="sub"><span id="estimatedCost"></span> · <span id="pricingCoverage"></span></span>
+                        <span class="sub" id="ratesSyncStatus"></span>
+                        <button id="syncRates" data-i18n="syncRates" title="Fetch newly released official model rates from public registry" data-i18n-title="syncRatesTitle">Sync Rates</button>
+                    </div>
+                </div>
+                <div class="scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-i18n="colModel">Model</th>
+                                <th class="num" data-i18n="totalTokens">Total Tokens</th>
+                                <th class="num" data-i18n="input">Input</th>
+                                <th class="num" data-i18n="cacheRead">Cache Read</th>
+                                <th class="num claude-only" data-i18n="cacheWrite">Cache Write</th>
+                                <th class="num" data-i18n="output">Output</th>
+                                <th class="num" data-i18n="colCost">Cost</th>
+                            </tr>
+                        </thead>
+                        <tbody id="models"></tbody>
+                        <tfoot id="modelTotals"></tfoot>
+                    </table>
+                </div>
+                <div class="note"><span id="pricingPrefix">Estimated using </span><a id="pricingSource" href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener noreferrer">OpenAI Official Rates</a><span class="codex-only"><span id="pricingAnd"> and </span><a id="geminiPricingSource" href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Gemini Official Rates</a></span><span id="pricingParenOpen"> (</span><span id="pricingDate"></span><span id="pricingSuffix">), in USD per million tokens, excluding relay multipliers; for reference only. </span><span id="geminiPricingNote" class="codex-only"></span><span id="antigravityPricingNote" class="antigravity-only"></span></div>
+            </section>
+        </div>
+
+        <footer>
+            <div><span id="source" class="path"></span><br><span id="coverage"></span></div>
+            <div><button id="stop" data-i18n="stopServer">Stop Server</button></div>
+        </footer>
+    </main>
+</body>
+
+</html>
