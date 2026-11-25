@@ -43,7 +43,7 @@ Requires **Node.js 22.13 or newer**.
 
 ## Counting & Pricing
 
-- **Tokens & Deduplication**: `Total = Input + Output` (reasoning/thinking tokens are included in Output), grouped by **UTC+8** (`Asia/Singapore`). Claude deduplicates by message/request ID across forked sessions; Antigravity deduplicates by `step_index` (ignoring `chunks` and `transcript_full.jsonl`); Codex adjusts original buckets on `last_token_usage` revisions and segments genuine counter resets.
+- **Tokens & Deduplication**: `Total = Input + Output` (reasoning/thinking tokens are included in Output), grouped by **UTC+8** (`Asia/Singapore`). Claude deduplicates by message/request ID across forked sessions; Antigravity deduplicates by `step_index` (ignoring `chunks` and `transcript_full.jsonl`); Codex counts subagent usage separately from copied parent history, adjusts original buckets on `last_token_usage` revisions, and segments genuine counter resets.
 - **Provider Detection (Codex)**: `provider/model` IDs split on the first `/` (e.g., `vendor/gpt-6.1-sol` maps to `vendor` and prices as `gpt-6.1-sol`), and Google resource paths such as `google/models/gemini-4-hydrogen` are normalized automatically. Official aliases (`codex` → `openai`, `vertex` / `google-vertex` → `google`) merge under canonical names; unprefixed models fall back to session/SQLite metadata or `Unlabeled`.
 - **Rate Updates for New Models** *(offline by default)*:
   - **On-Demand Sync**: Click **Sync Rates** in **Models & Cost** to fetch newly released official models from LiteLLM's public JSON (fallback: OpenRouter `/api/v1/models`) into `data/custom-rates.json`. Built-in curated rates always take precedence.
@@ -52,6 +52,8 @@ Requires **Node.js 22.13 or newer**.
 ## Privacy & Persistence
 
 Snapshots in `data/` store **only timestamps, model IDs, numeric counters, and basic task metadata**—never prompts, message bodies, tool outputs, cookies, or auth credentials. Because task titles and workspace paths can still carry project context, `.gitignore` excludes `data/`, logs, SQLite files, and CSV exports; avoid sharing snapshots or real CSV exports publicly.
+
+Codex retains the numeric records it has already read so that removing an older log segment does not shift its usage into a newer date. Existing totals-only history remains readable, but records from logs already removed before the upgrade cannot be reconstructed.
 
 ## Project Structure
 

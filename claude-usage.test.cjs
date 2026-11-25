@@ -74,6 +74,27 @@ test('keeps nested and legacy subagents separate from their parent session', t =
   assert.equal(totals(data), 66);
 });
 
+test('a fuller Claude fork snapshot contributes once, to the original session and day', t => {
+  const f = fixture(t);
+  const parent = path.join(f.project, 'main.jsonl');
+  const fork = path.join(f.project, 'fork.jsonl');
+  write(parent, [line('shared', { input_tokens: 10, output_tokens: 2 }, { timestamp: '2026-11-02T15:59:00Z' })]);
+  write(fork, [line('shared', { input_tokens: 10, output_tokens: 8 }, { sessionId: 'fork' }),
+    line('unique', { input_tokens: 4, output_tokens: 3 }, { sessionId: 'fork' }),
+  ]);
+  const openStore = () => new ClaudeUsageStore(f.root, 'Asia/Singapore', f.history);
+  const assertUsage = data => {
+    assert.equal(totals(data), 25);
+    assert.equal(data.diagnostics.duplicateSnapshots, 1);
+    assert.deepEqual(data.sessions.map(s => [s.id, ...s.buckets.map(b => [b.day, b.output_tokens])]), [
+      ['main', ['2026-11-02', 8]], ['fork', ['2026-11-03', 3]],
+    ]);
+  };
+  assertUsage(openStore().scan(true));
+  fs.unlinkSync(fork);
+  assertUsage(openStore().scan(true));
+});
+
 test('reads appended UTF-8 lines once and waits for partial lines to finish', t => {
   const f = fixture(t), file = path.join(f.project, 'main.jsonl');
   const buffer = Buffer.from(JSON.stringify({ type: 'custom-title', sessionId: 'main', customTitle: '中文任务' }) + '\n' + JSON.stringify(line('one', { input_tokens: 3, output_tokens: 2 })) + '\n');
@@ -114,6 +135,21 @@ test('survives log truncation without losing prior usage or counting an existing
   assert.equal(totals(store.scan(true)), 33);
   write(file, [line('two', { input_tokens: 20, output_tokens: 2 })]);
   assert.equal(totals(store.scan(true)), 33);
+});
+
+test('reads a same-size replacement and a rewritten log that grows past the old cursor', t => {
+  const f = fixture(t), file = path.join(f.project, 'main.jsonl');
+  write(file, [line('first', { input_tokens: 10, output_tokens: 1 })]);
+  const store = new ClaudeUsageStore(f.root);
+  assert.equal(totals(store.scan(true)), 11);
+  const replacement = `${file}.tmp`;
+  write(replacement, [line('other', { input_tokens: 20, output_tokens: 2 })]);
+  assert.equal(fs.statSync(replacement).size, fs.statSync(file).size);
+  fs.renameSync(replacement, file);
+  assert.equal(totals(store.scan(true)), 33);
+  write(file, [line('third', { input_tokens: 30, output_tokens: 3 }), line('final', { input_tokens: 40, output_tokens: 4 })]);
+  assert.equal(totals(store.scan(true)), 110);
+  assert.equal(totals(store.scan(true)), 110);
 });
 
 test('an absent Claude directory returns a usable empty result', t => {

@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { createHash } = require('node:crypto');
 const { readMetadata } = require('./metadata.cjs');
 const { normalizeProvider } = require('./pricing.js');
 
@@ -47,7 +48,8 @@ function filesUnder(folder) {
 }
 function newFileState(file) {
   const fallbackId = path.basename(file).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i)?.[0] || path.basename(file);
-  return { offset: 0, carry: Buffer.alloc(0), model: '未知模型', metadata: { id: fallbackId }, snapshots: [], malformed: 0 };
+  return { offset: 0, carry: Buffer.alloc(0), model: '未知模型', metadata: { id: fallbackId }, hasSessionMeta: false,
+    subagentHistoryStart: null, snapshots: [], malformed: 0 };
 }
 function consumeLine(state, line) {
   // Ignore conversation bodies; retain only identity, model and usage fields.
@@ -56,14 +58,23 @@ function consumeLine(state, line) {
   try { entry = JSON.parse(line); } catch { state.malformed++; return; }
   const payload = entry.payload || {};
   if (entry.type === 'session_meta') {
+    if (state.hasSessionMeta) return;
+    const id = payload.id || payload.session_id;
+    state.hasSessionMeta = Boolean(id);
+    if (Number.isSafeInteger(payload.subagent_history_start_ordinal) && payload.subagent_history_start_ordinal >= 0) {
+      state.subagentHistoryStart = payload.subagent_history_start_ordinal;
+    }
     state.metadata = {
-      id: payload.id || payload.session_id || state.metadata.id,
+      id: id || state.metadata.id,
       parentId: payload.parent_thread_id || payload.source?.subagent?.thread_spawn?.parent_thread_id || null,
       startedAt: isTimestamp(payload.timestamp) ? payload.timestamp : isTimestamp(entry.timestamp) ? entry.timestamp : null,
       cwd: payload.cwd || '', provider: normalizeProvider(payload.model_provider),
       nickname: payload.agent_nickname || payload.agent_path || '',
     };
-  } else if (entry.type === 'turn_context') {
+    return;
+  }
+  if (state.subagentHistoryStart !== null && Number.isSafeInteger(entry.ordinal) && entry.ordinal < state.subagentHistoryStart) return;
+  if (entry.type === 'turn_context') {
     if (payload.model) state.model = payload.model;
   } else if (entry.type === 'event_msg' && payload.type === 'token_count' && payload.info) {
     const info = payload.info;
@@ -74,15 +85,28 @@ function consumeLine(state, line) {
       last: info.last_token_usage ? normalize(info.last_token_usage) : null });
   }
 }
+function sameFile(left, right) {
+  return left && left.dev === right.dev && left.ino === right.ino && left.birthtimeNs === right.birthtimeNs;
+}
+function cursorHash(fd, offset) {
+  const tail = Buffer.allocUnsafe(Math.min(offset, 4096));
+  const bytes = fs.readSync(fd, tail, 0, tail.length, offset - tail.length);
+  return createHash('sha256').update(tail.subarray(0, bytes)).digest('hex');
+}
 function updateFile(file, state, parseLine = consumeLine, createState = newFileState) {
-  const stat = fs.statSync(file);
-  if (stat.size < state.offset) state = createState(file);
-  if (stat.size === state.offset) return state;
+  const observed = fs.statSync(file, { bigint: true });
+  if (sameFile(state.fileStat, observed) && observed.size === BigInt(state.offset)
+    && state.fileStat.mtimeNs === observed.mtimeNs && state.fileStat.ctimeNs === observed.ctimeNs) return state;
   const fd = fs.openSync(file, 'r');
-  const chunk = Buffer.allocUnsafe(1024 * 1024);
   try {
-    while (state.offset < stat.size) {
-      const size = fs.readSync(fd, chunk, 0, Math.min(chunk.length, stat.size - state.offset), state.offset);
+    const stat = fs.fstatSync(fd, { bigint: true });
+    const fileSize = Number(stat.size);
+    if (state.offset && (!sameFile(state.fileStat, stat) || fileSize <= state.offset || cursorHash(fd, state.offset) !== state.cursorHash)) {
+      state = createState(file);
+    }
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    while (state.offset < fileSize) {
+      const size = fs.readSync(fd, chunk, 0, Math.min(chunk.length, fileSize - state.offset), state.offset);
       if (!size) break;
       state.offset += size;
       const data = Buffer.concat([state.carry, chunk.subarray(0, size)]);
@@ -93,49 +117,80 @@ function updateFile(file, state, parseLine = consumeLine, createState = newFileS
       }
       state.carry = Buffer.from(data.subarray(start));
     }
+    state.fileStat = stat;
+    state.cursorHash = cursorHash(fd, state.offset);
   } finally { fs.closeSync(fd); }
   return state;
 }
 function signature(snapshot) {
   return JSON.stringify([snapshot.timestamp, snapshot.ordinal, snapshot.total, snapshot.last]);
 }
-function summarize(states, titles, timeZone, knownDuplicateOwners = new Map()) {
-  const sessions = new Map();
+function snapshotKey(snapshot) {
+  return Number.isSafeInteger(snapshot.ordinal) ? JSON.stringify([snapshot.timestamp, snapshot.ordinal]) : signature(snapshot);
+}
+function summarize(states, titles, timeZone, knownDuplicateOwners = new Map(), savedSnapshots = new Map()) {
+  const sessions = new Map(savedSnapshots), liveIds = new Set();
   let malformed = 0;
   for (const state of states) {
     malformed += state.malformed;
     const meta = state.metadata;
     let session = sessions.get(meta.id);
-    if (!session) {
-      session = { ...meta, title: titles.get(meta.id) || meta.nickname || `任务 ${meta.id.slice(0, 8)}`, snapshots: new Map() };
+    if (!liveIds.has(meta.id)) {
+      const savedMeta = session?.metadata;
+      const startedAt = [savedMeta?.startedAt, meta.startedAt].filter(Boolean).sort()[0] || null;
+      session = { metadata: { ...savedMeta, ...meta, startedAt }, snapshots: session?.snapshots || new Map() };
       sessions.set(meta.id, session);
+      liveIds.add(meta.id);
     }
-    for (const snapshot of state.snapshots) session.snapshots.set(signature(snapshot), snapshot);
+    for (const snapshot of state.snapshots) session.snapshots.set(snapshotKey(snapshot), snapshot);
+    if (session.snapshots.size) savedSnapshots.set(meta.id, session);
   }
   // Forks can copy earlier history: assign identical usage records to their original session.
   const owners = new Map(knownDuplicateOwners);
-  const ordered = [...sessions.values()].sort((a, b) => (a.startedAt || '').localeCompare(b.startedAt || ''));
-  for (const session of ordered) for (const key of session.snapshots.keys()) {
-    if (!owners.has(key)) owners.set(key, session.id);
-    else if (owners.get(key) !== session.id) knownDuplicateOwners.set(key, owners.get(key));
+  const ordered = [...sessions.values()].sort((a, b) => (a.metadata.startedAt || '').localeCompare(b.metadata.startedAt || ''));
+  for (const { metadata: { id }, snapshots } of ordered) for (const snapshot of snapshots.values()) {
+    const key = signature(snapshot);
+    if (!owners.has(key)) owners.set(key, id);
+    else if (owners.get(key) !== id) knownDuplicateOwners.set(key, owners.get(key));
   }
   let duplicates = 0, resets = 0, corrections = 0, missing = 0;
   const result = [];
-  for (const session of ordered) {
+  for (const { metadata, snapshots } of ordered) {
     let previous = null, previousLast = null, previousBucket = null;
-    const buckets = new Map();
+    const buckets = new Map(), pending = [];
     let latestAt = null, records = 0, estimatedRecords = 0;
-    for (const [key, snapshot] of [...session.snapshots.entries()].sort((a, b) => a[1].timestamp.localeCompare(b[1].timestamp))) {
-      let delta, correction = false;
+    for (const snapshot of [...snapshots.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)
+      || (Number.isSafeInteger(a.ordinal) && Number.isSafeInteger(b.ordinal) ? a.ordinal - b.ordinal : 0))) {
+      let delta, estimate, correction = false;
       if (snapshot.total) {
         const diff = difference(snapshot.total, previous, snapshot.last, previousLast);
         previous = snapshot.total;
         previousLast = snapshot.last;
-        delta = diff.value;
+        delta = { ...diff.value };
         if (diff.reset) resets++;
         correction = diff.correction;
-      } else { delta = snapshot.last; estimatedRecords++; }
-      if (owners.get(key) !== session.id) { duplicates++; previousBucket = null; continue; }
+        if (!correction && pending.length) {
+          if (!diff.reset) {
+            for (const item of pending) {
+              let confirmedAny = false;
+              for (const field of FIELDS) {
+                const confirmed = Math.min(delta[field], item.usage[field]);
+                delta[field] -= confirmed;
+                if (item.bucket) item.bucket[field] -= item.usage[field] - confirmed;
+                confirmedAny ||= confirmed > 0;
+              }
+              if (confirmedAny) previousBucket = item.bucket;
+            }
+          }
+          pending.length = 0;
+        }
+      } else {
+        delta = snapshot.last;
+        estimate = { usage: delta, bucket: null };
+        pending.push(estimate);
+        estimatedRecords++;
+      }
+      if (owners.get(signature(snapshot)) !== metadata.id) { duplicates++; previousBucket = null; continue; }
       if (!delta || !FIELDS.some(k => delta[k] !== 0)) continue;
       const day = dateKey(snapshot.timestamp, timeZone);
       if (!day) continue;
@@ -154,26 +209,38 @@ function summarize(states, titles, timeZone, knownDuplicateOwners = new Map()) {
         add(bucket, delta);
       }
       if (snapshot.total) previousBucket = bucket;
+      if (estimate) estimate.bucket = bucket;
       bucket.updates++;
       bucket.latestAt = snapshot.timestamp;
       latestAt = snapshot.timestamp;
       records++;
     }
     if (!records) missing++;
-    const { snapshots, ...metadata } = session;
-    result.push({ ...metadata, latestAt, records, estimatedRecords, buckets: [...buckets.values()] });
+    const title = titles.get(metadata.id) || metadata.nickname || metadata.title || `任务 ${metadata.id.slice(0, 8)}`;
+    result.push({ ...metadata, title, latestAt, records, estimatedRecords, buckets: [...buckets.values()],
+      usageSource: liveIds.has(metadata.id) ? 'log' : 'saved' });
   }
   return { sessions: result, diagnostics: { malformed, duplicateSnapshots: duplicates, counterResets: resets, counterCorrections: corrections, sessionsWithoutUsage: missing } };
 }
 class UsageStore {
   constructor(root = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), timeZone = 'Asia/Singapore', historyPath = null) {
     this.root = root; this.timeZone = timeZone; this.states = new Map(); this.cached = null; this.scannedAt = 0;
-    this.historyPath = historyPath; this.history = new Map(); this.historyContent = ''; this.lastHistoryWrite = 0; this.duplicateOwners = new Map();
+    this.historyPath = historyPath; this.history = new Map(); this.savedSnapshots = new Map();
+    this.historyContent = ''; this.lastHistoryWrite = 0; this.duplicateOwners = new Map();
     if (historyPath) {
       try {
         const saved = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-        if (saved.version === 1 && saved.source === root && saved.timeZone === timeZone) {
-          for (const session of saved.sessions || []) if (session.id && Array.isArray(session.buckets)) this.history.set(session.id, { ...session, provider: normalizeProvider(session.provider) });
+        if ((saved.version === 1 || saved.version === 2) && saved.source === root && saved.timeZone === timeZone) {
+          for (const session of saved.sessions || []) if (session.id && Array.isArray(session.buckets)) {
+            const { snapshots, ...details } = session;
+            details.provider = normalizeProvider(details.provider);
+            this.history.set(details.id, details);
+            if (saved.version === 2 && Array.isArray(snapshots) && snapshots.length) {
+              const { id, parentId, startedAt, cwd, provider, nickname, title } = details;
+              this.savedSnapshots.set(id, { metadata: { id, parentId, startedAt, cwd, provider, nickname, title },
+                snapshots: new Map(snapshots.map(snapshot => [snapshotKey(snapshot), snapshot])) });
+            }
+          }
           this.duplicateOwners = new Map(saved.duplicateOwners || []);
         }
       } catch (error) { if (error.code !== 'ENOENT') this.historyLoadError = '本地用量快照读取失败'; }
@@ -202,14 +269,16 @@ class UsageStore {
         try { const item = JSON.parse(line); if (item.id && item.thread_name) titles.set(item.id, item.thread_name); } catch {}
       }
     } catch (error) { if (error.code !== 'ENOENT') errors.push(`session_index: ${error.code}`); }
-    const summary = summarize(this.states.values(), titles, this.timeZone, this.duplicateOwners);
-    const liveIds = new Set(summary.sessions.map(session => session.id));
+    const summary = summarize(this.states.values(), titles, this.timeZone, this.duplicateOwners, this.savedSnapshots);
+    const detailedIds = new Set(summary.sessions.map(session => session.id));
     for (const session of summary.sessions) {
-      session.usageSource = 'log';
-      if (session.records) this.history.set(session.id, session);
+      if (session.records || this.savedSnapshots.has(session.id)) this.history.set(session.id, session);
     }
-    for (const [id, saved] of this.history) if (!liveIds.has(id)) summary.sessions.push({ ...saved, usageSource: 'saved' });
-    const metadata = readMetadata(this.root, new Set(summary.sessions.map(session => session.id)));
+    for (const [id, saved] of this.history) if (!detailedIds.has(id)) {
+      summary.sessions.push({ ...saved, usageSource: 'saved' });
+      detailedIds.add(id);
+    }
+    const metadata = readMetadata(this.root, detailedIds);
     for (const row of metadata.retainedSummaries) row.provider = normalizeProvider(row.provider);
     const identities = new Map(metadata.identities.map(identity => [identity.id, identity]));
     for (const session of summary.sessions) {
@@ -219,7 +288,11 @@ class UsageStore {
     if (this.historyLoadError) errors.push(this.historyLoadError);
     if (this.historyPath && Date.now() - this.lastHistoryWrite > 10000) {
       try {
-        const content = JSON.stringify({ version: 1, source: this.root, timeZone: this.timeZone, sessions: [...this.history.values()], duplicateOwners: [...this.duplicateOwners] });
+        const sessions = [...this.history.values()].map(session => {
+          const saved = this.savedSnapshots.get(session.id);
+          return saved ? { ...session, snapshots: [...saved.snapshots.values()] } : session;
+        });
+        const content = JSON.stringify({ version: 2, source: this.root, timeZone: this.timeZone, sessions, duplicateOwners: [...this.duplicateOwners] });
         if (content !== this.historyContent) {
           fs.mkdirSync(path.dirname(this.historyPath), { recursive: true });
           fs.writeFileSync(`${this.historyPath}.tmp`, content, 'utf8');

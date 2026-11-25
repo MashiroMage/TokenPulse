@@ -116,21 +116,29 @@ class ClaudeUsageStore {
     }
     const present = new Set(files);
     for (const file of this.states.keys()) if (!present.has(file)) this.states.delete(file);
-    const titles = new Map(projects.flatMap(folder => [...readTitles(folder, errors)])), seen = new Set(), sessions = [];
+    const titles = new Map(projects.flatMap(folder => [...readTitles(folder, errors)])), owners = new Map(), sessions = [];
     let duplicates = 0, missing = 0;
     const ordered = [...this.history].sort(([a, left], [b, right]) =>
       (left.metadata.startedAt || '').localeCompare(right.metadata.startedAt || '') || a.localeCompare(b));
+    for (const [id, saved] of ordered) for (const request of saved.requests.values()) {
+      if (!Number.isFinite(Date.parse(request.timestamp)) || !(request.usage.input_tokens + request.usage.output_tokens)) continue;
+      const owner = owners.get(request.key);
+      if (!owner) owners.set(request.key, { id, request });
+      else {
+        const { timestamp, model } = owner.request;
+        owner.request = { ...mergeRequest(owner.request, request), timestamp, model };
+        duplicates++;
+      }
+    }
     for (const [id, saved] of ordered) {
       const meta = saved.metadata, indexed = titles.get(id), buckets = new Map();
       if (indexed?.title) meta.indexedTitle = indexed.title;
       if (!meta.cwd && indexed?.cwd) meta.cwd = indexed.cwd;
       if (!meta.startedAt && indexed?.startedAt) meta.startedAt = indexed.startedAt;
       let records = 0, latestAt = null;
-      for (const request of [...saved.requests.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp))) {
-        if (seen.has(request.key)) { duplicates++; continue; }
+      const requests = [...saved.requests.keys()].map(key => owners.get(key)).filter(owner => owner?.id === id);
+      for (const { request } of requests.sort((a, b) => a.request.timestamp.localeCompare(b.request.timestamp))) {
         const day = dateKey(request.timestamp, this.timeZone);
-        if (!day || !(request.usage.input_tokens + request.usage.output_tokens)) continue;
-        seen.add(request.key);
         const key = `${day}|${request.model}`;
         if (!buckets.has(key)) buckets.set(key, { day, model: request.model, ...blank(), updates: 0, latestAt: request.timestamp });
         const bucket = buckets.get(key);

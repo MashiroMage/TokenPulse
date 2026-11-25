@@ -83,6 +83,21 @@ test('scans transcript.jsonl, ignores chunks and transcript_full, deduplicates s
   assert.equal(totals(store.scan(true)), 3420);
 });
 
+test('reads a replaced Antigravity transcript and counts overlapping steps once', t => {
+  const f = fixture(t);
+  const shared = step(1, { input_tokens: 10, output_tokens: 1 });
+  const file = writeTranscript(f.brain, 'conv-main', [shared, step(2, { input_tokens: 20, output_tokens: 2 })]);
+  const store = new AntigravityUsageStore(f.root, 'Asia/Singapore', f.history);
+  assert.equal(totals(store.scan(true)), 33);
+  const replacement = writeTranscript(f.brain, 'conv-main', [shared, step(3, { input_tokens: 30, output_tokens: 3 })], '.system_generated/logs/replacement.tmp');
+  assert.equal(fs.statSync(replacement).size, fs.statSync(file).size);
+  fs.renameSync(replacement, file);
+  const result = store.scan(true);
+  assert.equal(totals(result), 66);
+  assert.equal(result.sessions[0].records, 3);
+  assert.equal(totals(store.scan(true)), 66);
+});
+
 test('reads titles, workspace_uris, subagent parents from conversation_summaries.db and annotations, and persists numeric history safely', t => {
   const f = fixture(t);
   writeTranscript(f.brain, 'conv-parent', [step(1, { input_tokens: 500, cache_read_tokens: 0, output_tokens: 50 })]);

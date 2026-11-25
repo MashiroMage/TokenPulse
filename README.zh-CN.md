@@ -43,7 +43,7 @@
 
 ## 统计口径与单价同步
 
-- **Token 核算与去重**：`总 Token = 输入 + 输出`（推理/思考计入输出），按 **UTC+8**（`Asia/Singapore`）划分日期。Claude 按消息/请求 ID 对分叉会话去重；Antigravity 按 `step_index` 去重（忽略 `chunks` 与 `transcript_full.jsonl`）；Codex 会依据 `last_token_usage` 修正修订回退，并对真正的计数器重置分段累加。
+- **Token 核算与去重**：`总 Token = 输入 + 输出`（推理/思考计入输出），按 **UTC+8**（`Asia/Singapore`）划分日期。Claude 按消息/请求 ID 对分叉会话去重；Antigravity 按 `step_index` 去重（忽略 `chunks` 与 `transcript_full.jsonl`）；Codex 单独统计子代理用量，不重复计算复制的父会话历史，依据 `last_token_usage` 修正修订回退，并对真正的计数器重置分段累加。
 - **Codex 供应商识别**：`供应商/模型` 按首个 `/` 拆分（例如 `vendor/gpt-6.1-sol` 归入 `vendor` 并按 `gpt-6.1-sol` 计价），同时兼容 `google/models/gemini-4-hydrogen` 等命名。官方别名 `codex` → `openai`、`vertex` / `google-vertex` → `google` 自动归并；无前缀时沿用会话或 SQLite 元数据，缺失则归为未标注。
 - **新模型单价更新** *（默认完全离线）*：
   - **面板按需同步**：点击 **Models & Cost / 模型与费用** 旁的 **Sync Rates / 同步单价**，从 LiteLLM 公开价格库（失败时回退 OpenRouter `/api/v1/models`）拉取内置表尚未收录的新发布官方模型至 `data/custom-rates.json`；内置核价条目始终优先。
@@ -52,6 +52,8 @@
 ## 隐私与留存
 
 `data/` 快照**仅保存时间戳、模型 ID、数值统计与基础任务元数据**，不保存对话正文、提示词、工具输出、Cookie 或任何登录凭据。由于任务标题和目录路径仍可能包含项目上下文，`.gitignore` 已忽略 `data/`、日志、SQLite 与 CSV 文件，请勿公开分享快照或真实导出结果。
+
+Codex 会保留已读取的数值记录，旧分卷清理后不会把用量挪到新日期。旧版汇总快照仍可读取，但升级前已删除的日志无法补回逐条记录。
 
 ## 项目结构
 

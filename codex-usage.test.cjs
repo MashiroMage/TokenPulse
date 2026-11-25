@@ -109,6 +109,113 @@ const counterModel = model => ({ type: 'turn_context', payload: { model } });
 const usageCounts = (input, cached, output, reasoning = 0) => ({ input_tokens: input, cached_input_tokens: cached, output_tokens: output, reasoning_output_tokens: reasoning });
 const counterEvent = (timestamp, total, last) => ({ type: 'event_msg', timestamp, payload: { type: 'token_count', info: { total_token_usage: total, ...(last ? { last_token_usage: last } : {}) } } });
 
+test('last-only Codex usage stays on its original day and model without doubling the next cumulative report', t => {
+  const f = counterFixture(t);
+  const firstModel = 'cube/gpt-6.2-sol', nextModel = 'cube/gpt-6.2-astra';
+  const file = f.write('partial', [counterMeta('2026-11-23T15:00:00Z'), counterModel(firstModel),
+    counterEvent('2026-11-23T15:58:00Z', usageCounts(100, 60, 10)),
+    counterEvent('2026-11-23T15:59:00Z', null, usageCounts(50, 30, 5)),
+  ]);
+  const store = new UsageStore(f.root);
+  const buckets = () => store.scan(true).sessions[0].buckets.map(b => [b.day, b.model, b.input_tokens, b.cached_input_tokens, b.output_tokens]);
+  assert.deepEqual(buckets(), [['2026-11-23', firstModel, 150, 90, 15]]);
+  const append = (...rows) => fs.appendFileSync(file, rows.map(row => JSON.stringify(row) + '\n').join(''));
+  append(counterModel(nextModel), counterEvent('2026-11-23T16:01:00Z', usageCounts(175, 103, 18), usageCounts(25, 13, 3)));
+  assert.deepEqual(buckets(), [['2026-11-23', firstModel, 150, 90, 15], ['2026-11-24', nextModel, 25, 13, 3]]);
+  append(counterEvent('2026-11-23T16:02:00Z', null, usageCounts(25, 10, 4)),
+    counterEvent('2026-11-23T16:03:00Z', usageCounts(195, 111, 20), usageCounts(20, 8, 2)));
+  assert.deepEqual(buckets(), [['2026-11-23', firstModel, 150, 90, 15], ['2026-11-24', nextModel, 45, 21, 5]]);
+});
+
+test('Codex preserves dates and cumulative baselines when an older rollout disappears, including after restart', t => {
+  const f = counterFixture(t);
+  const firstModel = 'cube/gpt-6.2-sol', nextModel = 'cube/gpt-6.2-astra';
+  const firstEntries = [counterMeta('2026-11-23T01:00:00Z'), counterModel(firstModel),
+    counterEvent('2026-11-23T01:01:00Z', usageCounts(100, 60, 10))];
+  const oldFile = f.write('old-segment', firstEntries);
+  const newFile = f.write('new-segment', [counterMeta('2026-11-24T01:00:00Z'), counterModel(nextModel),
+    counterEvent('2026-11-24T01:01:00Z', usageCounts(140, 90, 14), usageCounts(40, 30, 4)),
+  ]);
+  const openStore = () => new UsageStore(f.root, 'Asia/Singapore', f.history);
+  const store = openStore();
+  const buckets = data => data.sessions[0].buckets.map(b => [b.day, b.model, b.input_tokens, b.cached_input_tokens, b.output_tokens]);
+  const expected = [['2026-11-23', firstModel, 100, 60, 10], ['2026-11-24', nextModel, 40, 30, 4]];
+  assert.deepEqual(buckets(store.scan(true)), expected);
+  fs.unlinkSync(oldFile);
+  assert.deepEqual(buckets(store.scan(true)), expected);
+  const reopened = openStore();
+  assert.deepEqual(buckets(reopened.scan(true)), expected);
+  f.write('restored-segment', firstEntries);
+  fs.appendFileSync(newFile, JSON.stringify(counterEvent('2026-11-24T01:02:00Z', usageCounts(150, 96, 15), usageCounts(10, 6, 1))) + '\n');
+  const updated = [['2026-11-23', firstModel, 100, 60, 10], ['2026-11-24', nextModel, 50, 36, 5]];
+  assert.deepEqual(buckets(reopened.scan(true)), updated);
+  assert.deepEqual(buckets(openStore().scan(true)), updated);
+});
+
+test('a genuine Codex counter reset does not absorb last-only usage from the prior segment', t => {
+  const f = counterFixture(t);
+  f.write('reset-after-estimate', [counterMeta('2026-11-24T01:00:00Z'), counterModel('cube/gpt-6.2-sol'),
+    counterEvent('2026-11-24T01:01:00Z', usageCounts(100, 60, 10)),
+    counterEvent('2026-11-24T01:02:00Z', null, usageCounts(50, 30, 5)),
+    counterEvent('2026-11-24T01:03:00Z', usageCounts(25, 12, 2), usageCounts(25, 12, 2)),
+    counterEvent('2026-11-24T01:04:00Z', usageCounts(60, 30, 6), usageCounts(35, 18, 4)),
+  ]);
+  const report = new UsageStore(f.root).scan(true);
+  const [bucket] = report.sessions[0].buckets;
+  assert.deepEqual([bucket.input_tokens, bucket.cached_input_tokens, bucket.output_tokens], [210, 120, 21]);
+  assert.equal(report.diagnostics.counterResets, 1);
+});
+
+test('Codex v2 subagents keep their own counters and omit inherited rollout history', t => {
+  const f = counterFixture(t);
+  const day = '2026-11-24';
+  const parentModel = 'cube/gpt-6.2-sol', childModel = 'cube/gpt-6.2-astra';
+  const time = minute => `${day}T01:${minute}:00Z`;
+  const meta = (id, minute, extra = {}) => ({ type: 'session_meta', timestamp: time(minute), payload: { id, model_provider: 'cube', ...extra } });
+  const entry = (ordinal, value) => ({ ...value, ordinal });
+  const inherited = counterEvent(time('01'), usageCounts(1000, 800, 100), usageCounts(1000, 800, 100));
+  f.write('parent', [entry(0, meta('parent', '00')), counterModel(parentModel), entry(10, inherited),
+    counterEvent(time('04'), usageCounts(1500, 1200, 150), usageCounts(500, 400, 50)),
+  ]);
+  f.write('first-worker', [entry(0, meta('first-worker', '02', { parent_thread_id: 'parent', agent_nickname: 'worker', subagent_history_start_ordinal: 5 })),
+    entry(1, meta('parent', '00')), entry(2, counterModel(parentModel)), entry(3, inherited),
+    entry(5, counterModel(childModel)), entry(6, counterEvent(time('03'), usageCounts(75, 60, 8))),
+    entry(7, counterEvent(time('06'), usageCounts(150, 110, 15), usageCounts(75, 50, 7))),
+  ]);
+  f.write('second-worker', [entry(0, meta('second-worker', '02', { source: { subagent: { thread_spawn: { parent_thread_id: 'parent' } } }, subagent_history_start_ordinal: 3 })),
+    entry(1, meta('parent', '00')), entry(3, counterModel(childModel)),
+    entry(4, counterEvent(time('05'), usageCounts(60, 40, 6))),
+  ]);
+  const savedOnly = session('saved-only', 'cube', [bucket(day, parentModel)]);
+  fs.writeFileSync(f.history, JSON.stringify({ version: 1, source: f.root, timeZone: 'Asia/Singapore',
+    sessions: [session('parent', 'cube', [bucket(day, parentModel)]), savedOnly] }));
+
+  const store = new UsageStore(f.root, 'Asia/Singapore', f.history);
+  const result = store.scan(true);
+  const rows = data => data.sessions.map(row => [row.id, row.parentId, row.usageSource,
+    row.buckets.map(b => [b.model, b.input_tokens, b.cached_input_tokens, b.output_tokens])]);
+  const expected = [
+    ['parent', null, 'log', [[parentModel, 1500, 1200, 150]]],
+    ['first-worker', 'parent', 'log', [[childModel, 150, 110, 15]]],
+    ['second-worker', 'parent', 'log', [[childModel, 60, 40, 6]]],
+    ['saved-only', null, 'saved', [[parentModel, 1000000, 200000, 100000]]],
+  ];
+  assert.deepEqual(rows(result), expected);
+  assert.equal(result.sessions[1].title, 'worker');
+  assert.equal(result.diagnostics.counterResets, 0);
+  assert.equal(result.diagnostics.duplicateSnapshots, 0);
+  assert.deepEqual(rows(store.scan(true)), expected);
+  assert.deepEqual(rows(new UsageStore(f.root, 'Asia/Singapore', f.history).scan(true)), expected);
+  const persisted = JSON.parse(fs.readFileSync(f.history, 'utf8'));
+  assert.equal(persisted.version, 2);
+  assert.deepEqual(persisted.sessions.find(row => row.id === 'saved-only').buckets, savedOnly.buckets);
+  assert.equal(persisted.sessions.find(row => row.id === 'first-worker').snapshots.length, 2);
+  assert.ok(!Object.hasOwn(result.sessions[1], 'snapshots'));
+  for (const name of ['parent', 'first-worker', 'second-worker']) fs.unlinkSync(path.join(f.root, 'sessions', name + '.jsonl'));
+  assert.deepEqual(rows(new UsageStore(f.root, 'Asia/Singapore', f.history).scan(true)).sort(),
+    expected.map(([id, parentId, , buckets]) => [id, parentId, 'saved', buckets]).sort());
+});
+
 test('resumed-log revision subtracts the corrected output without replaying lifetime counters', t => {
   const f = counterFixture(t);
   const model = 'cube/gpt-6.2-sol';
