@@ -4,19 +4,19 @@ $ErrorActionPreference = 'Stop'
 $taskUsageExitCode = 0
 $taskUsageLock = $null
 $taskUsageLockHeld = $false
+$taskUsageData = Join-Path $PSScriptRoot 'data'
+$taskUsageInstancePath = Join-Path $taskUsageData 'server-instance.json'
 
 function Find-UsageDashboard {
-    foreach ($taskUsagePort in 8765..8775) {
+    try {
+        $taskUsageInstance = Get-Content -LiteralPath $taskUsageInstancePath -Raw | ConvertFrom-Json
+        $taskUsagePort = 0
+        if (-not [int]::TryParse([string]$taskUsageInstance.port, [ref]$taskUsagePort) -or $taskUsagePort -lt 1 -or $taskUsagePort -gt 65535) { return $null }
+        if (-not $taskUsageInstance.instanceId -or -not (Get-Process -Id $taskUsageInstance.pid -ErrorAction SilentlyContinue)) { return $null }
         $taskUsageUrl = 'http://127.0.0.1:' + $taskUsagePort
-        $taskUsageProbe = [System.Net.Sockets.TcpClient]::new()
-        try {
-            # Skip closed loopback ports promptly, without an HTTP timeout per port.
-            $taskUsageConnection = $taskUsageProbe.ConnectAsync('127.0.0.1', $taskUsagePort)
-            if (-not $taskUsageConnection.Wait(100) -or -not $taskUsageProbe.Connected) { continue }
-            $taskUsageHealth = Invoke-RestMethod -Uri ($taskUsageUrl + '/api/health') -TimeoutSec 1
-            if ($taskUsageHealth.app -eq 'codex-local-usage-v1') { return $taskUsageUrl }
-        } catch { } finally { $taskUsageProbe.Dispose() }
-    }
+        $taskUsageHealth = Invoke-RestMethod -UseBasicParsing -Uri ($taskUsageUrl + '/api/health') -MaximumRedirection 0 -TimeoutSec 8
+        if ($taskUsageHealth.app -eq 'codex-local-usage-v1' -and $taskUsageHealth.pid -eq $taskUsageInstance.pid -and $taskUsageHealth.instanceId -ceq $taskUsageInstance.instanceId) { return $taskUsageUrl }
+    } catch { }
     return $null
 }
 
@@ -38,7 +38,6 @@ try {
         if (-not (Test-Path -LiteralPath $taskUsageNode)) { throw 'Node.js not found. Please install Node.js 22.13 or newer.' }
         $taskUsageScript = Join-Path $PSScriptRoot 'dashboard.cjs'
         if (-not (Test-Path -LiteralPath $taskUsageScript)) { throw 'Missing dashboard.cjs. Please ensure the complete Token Pulse source files are extracted.' }
-        $taskUsageData = Join-Path $PSScriptRoot 'data'
         New-Item -ItemType Directory -Path $taskUsageData -Force | Out-Null
         $taskUsageOutput = Join-Path $taskUsageData 'server.log'
         $taskUsageErrors = Join-Path $taskUsageData 'server-error.log'

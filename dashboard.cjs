@@ -3,19 +3,28 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { randomUUID } = require('node:crypto');
 const { UsageStore } = require('./usage-core.cjs');
 const { ClaudeUsageStore } = require('./claude-usage.cjs');
 const { AntigravityUsageStore } = require('./antigravity-usage.cjs');
 const { readCustomRates, syncCustomRates } = require('./rates-sync.cjs');
-const customRatesPath = path.join(__dirname, 'data', 'custom-rates.json');
+const dataDir = path.join(__dirname, 'data');
+const instancePath = path.join(dataDir, 'server-instance.json');
+const customRatesPath = path.join(dataDir, 'custom-rates.json');
 readCustomRates(customRatesPath);
 const store = new UsageStore(undefined, 'Asia/Singapore', path.join(__dirname, 'data', 'usage-history.json'));
 const claudeStore = new ClaudeUsageStore(undefined, 'Asia/Singapore', path.join(__dirname, 'data', 'claude-usage-history.json'));
 const antigravityStore = new AntigravityUsageStore(undefined, 'Asia/Singapore', path.join(__dirname, 'data', 'antigravity-usage-history.json'));
 const providers = { codex: store, claude: claudeStore, antigravity: antigravityStore };
 const appId = 'codex-local-usage-v1';
+const instanceId = randomUUID();
 const shouldOpen = process.argv.includes('--open');
-let port = 8765;
+const host = '127.0.0.1';
+const preferredPort = 8765;
+const lastPreferredPort = 8775;
+const addressFor = port => `http://${host}:${port}`;
+let port;
 function openBrowser(url) {
   if (process.platform === 'win32') {
     spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${url}'`],
@@ -29,8 +38,8 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 const server = http.createServer((req, res) => {
-  const origin = `http://127.0.0.1:${port}`;
-  if (req.headers.host !== `127.0.0.1:${port}` || (req.headers.origin && req.headers.origin !== origin)) return json(res, 403, { error: 'Local access only' });
+  const origin = addressFor(port);
+  if (req.headers.host !== `${host}:${port}` || (req.headers.origin && req.headers.origin !== origin)) return json(res, 403, { error: 'Local access only' });
   let url;
   try { url = new URL(req.url, origin); }
   catch { return json(res, 400, { error: 'Invalid request URL' }); }
@@ -38,7 +47,7 @@ const server = http.createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
-  if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: appId, providers: Object.keys(providers) });
+  if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { app: appId, pid: process.pid, instanceId, providers: Object.keys(providers) });
   if (req.method === 'GET' && url.pathname === '/api/rates') return json(res, 200, readCustomRates(customRatesPath));
   if (req.method === 'POST' && url.pathname === '/api/sync-rates') {
     syncCustomRates({ filePath: customRatesPath })
@@ -71,36 +80,56 @@ const server = http.createServer((req, res) => {
   });
   res.once('close', () => stream.destroy());
 });
-server.on('error', error => {
-  if (error.code !== 'EADDRINUSE') { console.error(error.message); process.exitCode = 1; return; }
-  const candidate = port;
-  const request = http.get(`http://127.0.0.1:${candidate}/api/health`, { timeout: 1200 }, response => {
-    let body = ''; response.on('data', chunk => body += chunk);
-    response.on('end', () => {
-      try {
-        if (JSON.parse(body).app === appId) { if (shouldOpen) openBrowser(`http://127.0.0.1:${candidate}`); return; }
-      } catch {}
-      retry();
-    });
-  });
-  request.on('error', retry);
-  request.on('timeout', () => request.destroy());
-  let retried = false;
-  function retry() {
-    if (retried) return; retried = true;
-    if (port >= 8775) { console.error('No available local port between 8765 and 8775.'); process.exitCode = 1; return; }
-    port++; server.listen(port, '127.0.0.1');
+async function runningPort() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(instancePath, 'utf8'));
+    if (!Number.isInteger(saved.port) || saved.port < 1 || saved.port > 65535 || typeof saved.instanceId !== 'string') return null;
+    const response = await fetch(`${addressFor(saved.port)}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return null;
+    const health = await response.json();
+    if (health.app === appId && health.pid === saved.pid && health.instanceId === saved.instanceId) return saved.port;
+  } catch {}
+  return null;
+}
+async function listen(candidate) {
+  const ready = once(server, 'listening');
+  server.listen(candidate, host);
+  await ready;
+  return server.address().port;
+}
+async function start() {
+  const existing = await runningPort();
+  if (existing) {
+    announce(existing);
+    return;
   }
-});
-server.on('listening', () => {
-  const url = `http://127.0.0.1:${port}`;
+  for (let candidate = preferredPort; candidate <= lastPreferredPort; candidate++) {
+    try {
+      port = await listen(candidate);
+      break;
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
+    }
+  }
+  port ??= await listen(0);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const temporary = `${instancePath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify({ port, pid: process.pid, instanceId }), 'utf8');
+  fs.renameSync(temporary, instancePath);
+  announce(port);
+  setInterval(() => {
+    for (const [name, usageStore] of [['Codex', store], ['Claude', claudeStore], ['Antigravity', antigravityStore]]) {
+      try { usageStore.scan(); } catch (error) { console.error(`${name} usage scan failed: ${error.message}`); }
+    }
+  }, 10000).unref();
+}
+function announce(activePort) {
+  const url = addressFor(activePort);
   console.log(`Token Pulse: ${url}`);
   if (shouldOpen) openBrowser(url);
+}
+start().catch(error => {
+  console.error(`Token Pulse failed to start: ${error.message}`);
+  server.close();
+  process.exitCode = 1;
 });
-// Keep numeric history while the browser tab is closed as well.
-setInterval(() => {
-  for (const [name, usageStore] of [['Codex', store], ['Claude', claudeStore], ['Antigravity', antigravityStore]]) {
-    try { usageStore.scan(); } catch (error) { console.error(`${name} usage scan failed: ${error.message}`); }
-  }
-}, 10000).unref();
-server.listen(port, '127.0.0.1');

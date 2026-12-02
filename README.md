@@ -25,7 +25,7 @@ Requires **Node.js 22.13 or newer**.
   node dashboard.cjs
   ```
 
-  Open <http://127.0.0.1:8765> (automatically falls back to `8766`–`8775` if occupied) and press `Ctrl+C` to stop.
+  Open the address printed in the terminal. Token Pulse tries `8765`–`8775` first and asks the OS for a free port if that range is occupied or reserved. Press `Ctrl+C` to stop a foreground server.
 
 > Binds strictly to `127.0.0.1` with `Host`/origin checks, `CSP`, and `X-Frame-Options: DENY`. Stop any existing instance before restarting after updates.
 
