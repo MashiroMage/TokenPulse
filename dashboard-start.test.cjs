@@ -8,8 +8,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 
-async function occupyPreferredPort(port, servers) {
-  const server = net.createServer();
+async function occupyPort(port, servers) {
+  const server = net.createServer(socket => socket.destroy());
   const ready = once(server, 'listening');
   server.listen(port, '127.0.0.1');
   try {
@@ -31,8 +31,9 @@ function launch(directory, children) {
 
 function readAddress(child) {
   return new Promise((resolve, reject) => {
-    let output = '';
+    let output = '', errors = '';
     const timeout = setTimeout(() => reject(new Error('Dashboard startup timed out')), 12000);
+    child.stderr.on('data', chunk => { errors += chunk; });
     child.stdout.on('data', chunk => {
       output += chunk;
       const match = output.match(/^Token Pulse: (http:\/\/127\.0\.0\.1:\d+)\r?\n/m);
@@ -47,12 +48,12 @@ function readAddress(child) {
     });
     child.once('close', code => {
       clearTimeout(timeout);
-      reject(new Error(`Dashboard exited before announcing its address (${code})`));
+      reject(new Error(`Dashboard ${child.pid} exited before announcing its address (${code})\n${output}${errors}`));
     });
   });
 }
 
-test('starts on an OS-assigned port, reuses a running instance, and replaces stale instance metadata', async t => {
+test('keeps an OS-assigned port across restarts until it becomes unavailable', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenpulse-start-'));
   const servers = [], children = [];
   t.after(async () => {
@@ -70,14 +71,15 @@ test('starts on an OS-assigned port, reuses a running instance, and replaces sta
       fs.copyFileSync(path.join(__dirname, file), path.join(directory, file));
     }
   }
-  for (let port = 8765; port <= 8775; port++) await occupyPreferredPort(port, servers);
+  for (let port = 43265; port <= 43275; port++) await occupyPort(port, servers);
 
   const first = launch(directory, children);
   const address = await readAddress(first);
   const assignedPort = Number(new URL(address).port);
-  assert.ok(assignedPort < 8765 || assignedPort > 8775);
+  assert.ok(assignedPort < 43265 || assignedPort > 43275);
   const instance = JSON.parse(fs.readFileSync(path.join(directory, 'data', 'server-instance.json'), 'utf8'));
   assert.equal(instance.port, assignedPort);
+  assert.equal(instance.preferredPort, 43265);
   const response = await fetch(`${address}/api/health`);
   assert.equal(response.status, 200);
   const health = await response.json();
@@ -95,7 +97,18 @@ test('starts on an OS-assigned port, reuses a running instance, and replaces sta
   assert.deepEqual(await stopped, [0, null]);
   const restarted = launch(directory, children);
   const newAddress = await readAddress(restarted);
+  assert.equal(newAddress, address);
   const newHealth = await (await fetch(`${newAddress}/api/health`)).json();
   assert.equal(newHealth.pid, restarted.pid);
   assert.notEqual(newHealth.instanceId, instance.instanceId);
+
+  const stoppedAgain = once(restarted, 'exit');
+  assert.equal((await fetch(`${newAddress}/api/shutdown`, { method: 'POST' })).status, 200);
+  assert.deepEqual(await stoppedAgain, [0, null]);
+  await occupyPort(assignedPort, servers);
+  const fallback = launch(directory, children);
+  const fallbackAddress = await readAddress(fallback);
+  assert.notEqual(fallbackAddress, address);
+  const nextInstance = JSON.parse(fs.readFileSync(path.join(directory, 'data', 'server-instance.json'), 'utf8'));
+  assert.equal(nextInstance.port, Number(new URL(fallbackAddress).port));
 });

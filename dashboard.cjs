@@ -21,8 +21,8 @@ const appId = 'codex-local-usage-v1';
 const instanceId = randomUUID();
 const shouldOpen = process.argv.includes('--open');
 const host = '127.0.0.1';
-const preferredPort = 8765;
-const lastPreferredPort = 8775;
+const preferredPort = 43265;
+const lastPreferredPort = 43275;
 const addressFor = port => `http://${host}:${port}`;
 let port;
 function openBrowser(url) {
@@ -80,16 +80,34 @@ const server = http.createServer((req, res) => {
   });
   res.once('close', () => stream.destroy());
 });
-async function runningPort() {
+function readSavedInstance() {
   try {
     const saved = JSON.parse(fs.readFileSync(instancePath, 'utf8'));
-    if (!Number.isInteger(saved.port) || saved.port < 1 || saved.port > 65535 || typeof saved.instanceId !== 'string') return null;
-    const response = await fetch(`${addressFor(saved.port)}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return null;
-    const health = await response.json();
-    if (health.app === appId && health.pid === saved.pid && health.instanceId === saved.instanceId) return saved.port;
+    if (Number.isInteger(saved?.port) && saved.port >= 1 && saved.port <= 65535) return saved;
   } catch {}
   return null;
+}
+async function isRunning(saved) {
+  if (typeof saved?.instanceId !== 'string') return false;
+  try {
+    const response = await new Promise((resolve, reject) => {
+      http.get(`${addressFor(saved.port)}/api/health`, { agent: false, signal: AbortSignal.timeout(8000) }, resolve)
+        .once('error', reject);
+    });
+    if (response.statusCode !== 200) {
+      response.destroy();
+      return false;
+    }
+    let body = '';
+    response.setEncoding('utf8');
+    for await (const chunk of response) {
+      body += chunk;
+      if (body.length > 4096) return false;
+    }
+    const health = JSON.parse(body);
+    return health.app === appId && health.pid === saved.pid && health.instanceId === saved.instanceId;
+  } catch {}
+  return false;
 }
 async function listen(candidate) {
   const ready = once(server, 'listening');
@@ -98,12 +116,17 @@ async function listen(candidate) {
   return server.address().port;
 }
 async function start() {
-  const existing = await runningPort();
-  if (existing) {
-    announce(existing);
+  const saved = readSavedInstance();
+  if (await isRunning(saved)) {
+    announce(saved.port);
     return;
   }
+  const candidates = new Set();
+  if (saved?.preferredPort === preferredPort) candidates.add(saved.port);
   for (let candidate = preferredPort; candidate <= lastPreferredPort; candidate++) {
+    candidates.add(candidate);
+  }
+  for (const candidate of candidates) {
     try {
       port = await listen(candidate);
       break;
@@ -114,7 +137,7 @@ async function start() {
   port ??= await listen(0);
   fs.mkdirSync(dataDir, { recursive: true });
   const temporary = `${instancePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify({ port, pid: process.pid, instanceId }), 'utf8');
+  fs.writeFileSync(temporary, JSON.stringify({ port, pid: process.pid, instanceId, preferredPort }), 'utf8');
   fs.renameSync(temporary, instancePath);
   announce(port);
   setInterval(() => {

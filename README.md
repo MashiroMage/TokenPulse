@@ -25,7 +25,7 @@ Requires **Node.js 22.13 or newer**.
   node dashboard.cjs
   ```
 
-  Open the address printed in the terminal. Token Pulse tries `8765`–`8775` first and asks the OS for a free port if that range is occupied or reserved. Press `Ctrl+C` to stop a foreground server.
+  Open the address printed in the terminal. On the first start or after upgrading from the old default port range, Token Pulse tries `43265`–`43275`. Later starts try the last successful port first. If none are available, the OS assigns a free port. Press `Ctrl+C` to stop a foreground server.
 
 > Binds strictly to `127.0.0.1` with `Host`/origin checks, `CSP`, and `X-Frame-Options: DENY`. Stop any existing instance before restarting after updates.
 
