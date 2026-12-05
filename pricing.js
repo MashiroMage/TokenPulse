@@ -1,8 +1,8 @@
 (function (scope) {
   'use strict';
   // Official Standard text-token rates, USD per million tokens.
-  // GPT-6.2 checked 2026-11-18; other OpenAI rates checked 2026-10-26; Gemini checked 2026-11-16.
-  // Carbon and Argon use the promotional rates through 2026-11-30.
+  // GPT-6.2 checked 2026-11-18; other OpenAI rates checked 2026-10-26; Gemini 4 checked 2026-12-05.
+  // Carbon and Argon use post-2026-12-01 Standard rates (Argon is deprecated and routes to Carbon).
   // A supplier/model ID uses the base model's rate; unlisted models remain unpriced.
   const rates = Object.freeze(Object.fromEntries([
     ['gpt-6.2-astra', 8, 0.4, 40],
@@ -15,8 +15,9 @@
     ['gpt-5.6-terra', 2, 0.2, 12],
     ['gpt-5.6-luna', 0.2, 0.02, 1.2],
     ['gpt-5.3-codex', 1.75, 0.175, 14],
-    ['gemini-4-carbon', 2, 0.1, 10],
-    ['gemini-4-argon', 2, 0.1, 10],
+    ['gemini-4-carbon', 4, 0.2, 20],
+    ['gemini-4-argon', 4, 0.2, 20],
+    ['gemini-4-neon', 3, 0.15, 15],
     ['gemini-4-hydrogen', 1.5, 0.075, 7.5],
     // BEGIN SYNCED RATES
     // END SYNCED RATES
@@ -80,9 +81,9 @@
     return result;
   }
   const api = Object.freeze({ rates, setExtraRates, getExtraRates, normalizeProvider, splitModel, estimate, estimateModels,
-    checkedAt: '2026-11-18', geminiCheckedAt: '2026-11-16', currency: 'USD', tier: 'Standard',
+    checkedAt: '2026-11-18', geminiCheckedAt: '2026-12-05', currency: 'USD', tier: 'Standard',
     source: 'https://developers.openai.com/api/docs/pricing', geminiSource: 'https://ai.google.dev/gemini-api/docs/pricing',
-    geminiNote: 'Gemini 4 Carbon / Argon 按截至 2026-11-30 的优惠单价估算；2026-12-01 起官方输入、缓存读取和输出单价翻倍，届时需更新。' });
+    geminiNote: 'Gemini 4 Carbon / Argon 已按 2026-12-01 起生效的官方标准单价估算（$4/$0.20/$20，Argon 已弃用并路由至 Carbon）；Gemini 4 Neon（$3/$0.15/$15）与 Hydrogen（$1.50/$0.075/$7.50）均按官方标准单价估算。' });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else scope.UsagePricing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,8 +3,8 @@
   const UsagePricing = typeof require === 'function' ? require('./pricing.js') : scope.UsagePricing;
   const ClaudePricing = typeof require === 'function' ? require('./claude-pricing.js') : scope.ClaudePricing;
 
-  // Antigravity effort/thinking suffixes (e.g. gemini-4-hydrogen-high) share the base model's token rates.
-  const GEMINI_EFFORT_RE = /^(gemini-[\d.]+-(?:carbon|argon|hydrogen))(?:-(?:minimal|low|medium|high))$/;
+  // Antigravity tier/effort/thinking suffixes (e.g. gemini-4-neon-high, gemini-4-hydrogen-tiered-high) share the base model's token rates.
+  const GEMINI_EFFORT_RE = /^(gemini-[\d.]+-(?:carbon|argon|neon|hydrogen))(?:-tiered)?(?:-(?:minimal|low|medium|high|xhigh))?$/;
   const CLAUDE_THINKING_RE = /^(claude-(?:sonnet|opus|haiku|fable|mythos)-[\d-]+)-thinking$/;
 
   function normalizeModel(model) {

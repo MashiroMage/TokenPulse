@@ -159,6 +159,11 @@ test('Antigravity pricing strips effort and thinking suffixes without guessing u
   assert.equal(hydrogen.output, 0.75);
   assert.ok(Math.abs(hydrogen.total - 1.965) < 1e-10);
   assert.deepEqual(Pricing.estimate('google/models/gemini-4-carbon-low', stats), Pricing.estimate('gemini-4-carbon', stats));
+  assert.deepEqual(Pricing.estimate('gemini-4-argon-high', stats), Pricing.estimate('gemini-4-argon', stats));
+  const neon = Pricing.estimate('gemini-4-neon-high', stats);
+  assert.ok(Math.abs(neon.total - 3.93) < 1e-10);
+  assert.deepEqual(Pricing.estimate('gemini-4-neon-xhigh', stats), neon);
+  assert.deepEqual(Pricing.estimate('gemini-4-hydrogen-tiered-high', stats), hydrogen);
   assert.ok(Pricing.estimate('claude-sonnet-4-6-thinking', stats));
   assert.equal(Pricing.estimate('gemini-4-unknown-high', stats), null);
 });

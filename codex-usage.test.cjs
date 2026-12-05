@@ -39,7 +39,7 @@ test('prefix overrides transport provider, with a fallback for unprefixed and mi
 
 test('Gemini 4 pricing accepts Google resource names and supplier prefixes without guessing unknown rates', () => {
   const stats = { input_tokens: 1e6, cached_input_tokens: 2e5, output_tokens: 1e5 };
-  for (const [model, expected] of [['gemini-4-carbon', 2.62], ['gemini-4-argon', 2.62], ['gemini-4-hydrogen', 1.965]]) {
+  for (const [model, expected] of [['gemini-4-carbon', 5.24], ['gemini-4-argon', 5.24], ['gemini-4-neon', 3.93], ['gemini-4-hydrogen', 1.965]]) {
     for (const prefix of ['', 'models/', 'google/', 'google/models/', 'vertex/', 'google-vertex/models/', 'cube/', 'auto/']) {
       const cost = Pricing.estimate(prefix + model, stats);
       assert.ok(Math.abs(cost.total - expected) < 1e-10, prefix + model);
@@ -488,7 +488,7 @@ test('merged supplier filters and CSV exports include old names, Google resource
   assert.equal(context.lastDownload.rows[1][3], 3.3e6);
   assert.equal(context.lastDownload.rows[1].at(-1), 'google');
   assert.equal(element('geminiPricingSource').href, Pricing.geminiSource);
-  assert.ok(element('geminiPricingNote').textContent.includes('2026-11-30'));
+  assert.ok(element('geminiPricingNote').textContent.includes('2026-12-01'));
 });
 
 test('task and summary CSV exports contain only the selected supplier, with matching totals and columns', async () => {

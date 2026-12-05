@@ -19,6 +19,12 @@ const I18N = {
     htmlLang: 'en',
     langAria: 'Language',
     langTitle: 'Language',
+    themeAuto: 'Auto',
+    themeLight: 'Light',
+    themeDark: 'Dark',
+    themeTitle: mode => `Theme: ${mode} (click to switch)`,
+    unknownModel: 'Unknown model',
+    clickToFilter: 'Click bar to filter this period',
     appTitle: 'Token Pulse',
     navLabel: 'Switch provider view',
     loading: 'Loading…',
@@ -151,7 +157,7 @@ const I18N = {
     pricingAnd: ' and ',
     pricingParenOpen: ' (',
     pricingSuffix: '), in USD per million tokens, excluding relay multipliers; for reference only. ',
-    geminiNote: 'Gemini 4 Carbon / Argon use promotional rates valid through 2026-11-30; official input, cache-read, and output rates double starting 2026-12-01 and will need updating then.',
+    geminiNote: 'Gemini 4 Carbon / Argon use standard post-2026-12-01 rates ($4/$0.20/$20; Argon is deprecated and routes to Carbon). Gemini 4 Neon ($3/$0.15/$15) and Hydrogen ($1.50/$0.075/$7.50) use official standard rates.',
     csvTaskHeaders: isClaude => ['Parent Task', 'Session', 'Session ID', 'Session Type', 'Model', 'Start Date', 'End Date', 'Total Tokens', 'Total Input', 'Uncached Input', 'Cache Read', 'Cache Write (Input Sub-item)', 'Output (incl. Reasoning)', 'Reasoning (Output Sub-item)', 'Usage Reports', 'Scope', 'Estimated Cost (USD)', 'Unpriced Tokens', 'Pricing Status', isClaude ? '1h Cache Write (Write Sub-item)' : 'Provider'],
     csvChildSession: 'Child session',
     csvNoReports: 'No usage reports',
@@ -173,6 +179,12 @@ const I18N = {
     htmlLang: 'zh-CN',
     langAria: '界面语言',
     langTitle: '界面语言',
+    themeAuto: '自动',
+    themeLight: '浅色',
+    themeDark: '深色',
+    themeTitle: mode => `主题：${mode}（点击切换）`,
+    unknownModel: '未知模型',
+    clickToFilter: '点击柱条筛选该周期',
     appTitle: 'Token Pulse',
     navLabel: '切换统计页面',
     loading: '加载中…',
@@ -305,7 +317,7 @@ const I18N = {
     pricingAnd: ' 与 ',
     pricingParenOpen: ' 估算（',
     pricingSuffix: '），单价单位 USD / 百万 Token，不含中转倍率等，仅供参考。',
-    geminiNote: 'Gemini 4 Carbon / Argon 按截至 2026-11-30 的优惠单价估算；2026-12-01 起官方输入、缓存读取和输出单价翻倍，届时需更新。',
+    geminiNote: 'Gemini 4 Carbon / Argon 已按 2026-12-01 起生效的官方标准单价估算（$4/$0.20/$20，Argon 已弃用并路由至 Carbon）；Gemini 4 Neon（$3/$0.15/$15）与 Hydrogen（$1.50/$0.075/$7.50）均按官方标准单价估算。',
     csvTaskHeaders: isClaude => ['主任务', '会话', '会话 ID', '会话类型', '模型', '统计开始', '统计结束', '总 Token', '输入合计', '普通输入', '缓存输入', '缓存写入（输入子项）', '输出（含推理）', '推理（输出子项）', '用量上报次数', '统计口径', '预估费用（USD）', '未计价 Token', '费用计价状态', isClaude ? '1 小时缓存写入（写入子项）' : '供应商'],
     csvChildSession: '子会话',
     csvNoReports: '暂无用量上报',
@@ -340,6 +352,36 @@ const locale = () => I18N[lang].locale || 'en-US';
 const num = value => new Intl.NumberFormat(locale()).format(value || 0);
 const formatTime = value => value ? new Intl.DateTimeFormat(locale(), { timeZone: 'Asia/Singapore', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) : '—';
 const supplierLabel = value => value === '未标注' ? t('unlabeled') : value;
+const modelDisplay = value => value === '未知模型' || value === '未记录' ? t('unknownModel') : value;
+const THEME_MODES = ['auto', 'light', 'dark'];
+const THEME_ICONS = {
+  auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"/>',
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  dark: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+};
+function readStoredTheme() {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('token-pulse-theme') : null;
+    return THEME_MODES.includes(saved) ? saved : 'auto';
+  } catch { return 'auto'; }
+}
+let theme = readStoredTheme();
+function applyTheme() {
+  const root = document.documentElement;
+  if (root?.setAttribute) {
+    if (theme === 'auto') root.removeAttribute?.('data-theme');
+    else root.setAttribute('data-theme', theme);
+  }
+  const btn = $('themeToggle'), label = $('themeLabel'), icon = $('themeIcon');
+  const text = t(theme === 'light' ? 'themeLight' : theme === 'dark' ? 'themeDark' : 'themeAuto');
+  if (label) label.textContent = text;
+  if (icon) icon.innerHTML = THEME_ICONS[theme];
+  if (btn) {
+    const tip = t('themeTitle', text);
+    btn.title = tip;
+    btn.setAttribute?.('aria-label', tip);
+  }
+}
 
 let data = null, selectedRange = 'today', paused = false, fetching = false, stopped = false, lastError = '', visibleGroups = [];
 let trendRows = [];
@@ -379,6 +421,7 @@ function applyStaticLanguage() {
   for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
   renderLanguageOptions();
+  applyTheme();
   $('pause').textContent = paused ? t('resume') : t('pause');
   renderRatesStatus();
   $('pricingPrefix').textContent = t('pricingPrefix');
@@ -527,14 +570,16 @@ function render() {
   for (const group of visibleGroups) {
     const children = group.sessions.filter(session => session.id !== group.id).length;
     const isOpen = expanded.has(group.id);
-    const modelLabel = [...group.models.keys()].join(', ') || '—';
+    const modelNames = [...group.models.keys()].map(modelDisplay);
+    const modelLabel = modelNames.join(', ') || '—';
     const workspace = group.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || '';
-    rows.push(`<tr><td class="task"><div class="taskline">${children ? `<button class="expand" data-expand="${escapeHtml(group.id)}" aria-label="${escapeHtml(t('expandAria'))}" aria-expanded="${isOpen}">${isOpen ? '▾' : '▸'}</button>` : ''}<span class="title" title="${escapeHtml(group.title)}">${escapeHtml(group.title)}</span>${children ? `<span class="badge">+${children}</span>` : ''}</div><span class="meta" title="${escapeHtml(group.cwd)}">${escapeHtml(workspace)}</span></td>${taskCostCell(group.models, group.updates)}<td class="model" title="${escapeHtml(modelLabel)}">${escapeHtml(modelLabel)}</td>${statsCells(group.stats, group.updates, group.latestAt)}</tr>`);
+    rows.push(`<tr><td class="task"><div class="taskline">${children ? `<button class="expand" data-expand="${escapeHtml(group.id)}" aria-label="${escapeHtml(t('expandAria'))}" aria-expanded="${isOpen}">${isOpen ? '▾' : '▸'}</button>` : ''}<span class="title" title="${escapeHtml(group.title)}">${escapeHtml(group.title)}</span>${children ? `<span class="badge">+${children}</span>` : ''}</div><span class="meta" title="${escapeHtml(group.cwd)}">${escapeHtml(workspace)}</span></td>${taskCostCell(group.models, group.updates)}<td class="model" title="${escapeHtml(modelLabel)}">${modelNames.length ? `<span class="model-chip">${escapeHtml(modelLabel)}</span>` : '—'}</td>${statsCells(group.stats, group.updates, group.latestAt)}</tr>`);
     if (children && isOpen) {
       for (const session of [...group.sessions].sort((a, b) => total(b.stats) - total(a.stats))) {
         const label = (session.id === group.id ? t('mainSession') : session.title) + (session.usageSource === 'saved' ? ` · ${t('savedTag')}` : '');
-        const models = [...session.models.keys()].join(', ') || '—';
-        rows.push(`<tr class="child"><td class="task"><span class="title">${escapeHtml(label)}</span><span class="meta" title="${escapeHtml(session.id)}">${escapeHtml(session.id.slice(0, 8))}</span></td>${taskCostCell(session.models, session.updates)}<td class="model">${escapeHtml(models)}</td>${statsCells(session.stats, session.updates, session.latestAt)}</tr>`);
+        const sessionModels = [...session.models.keys()].map(modelDisplay);
+        const models = sessionModels.join(', ') || '—';
+        rows.push(`<tr class="child"><td class="task"><span class="title">${escapeHtml(label)}</span><span class="meta" title="${escapeHtml(session.id)}">${escapeHtml(session.id.slice(0, 8))}</span></td>${taskCostCell(session.models, session.updates)}<td class="model" title="${escapeHtml(models)}">${sessionModels.length ? `<span class="model-chip">${escapeHtml(models)}</span>` : '—'}</td>${statsCells(session.stats, session.updates, session.latestAt)}</tr>`);
       }
     }
   }
@@ -605,13 +650,22 @@ function drawQuota(history) {
     parts.push(`<line class="grid" x1="${x(ts)}" x2="${x(ts)}" y1="${top}" y2="${height - bottom}" stroke-dasharray="2 4"/><text class="axis" x="${x(ts)}" y="${height - 6}" text-anchor="middle">${dayFormat.format(new Date(ts))}</text>`);
   }
   // Break lines where the desktop app was closed for more than an hour.
+  const baseY = y(0).toFixed(1);
   for (const [key, color] of [['sd', 'var(--q-7d)'], ['fh', 'var(--q-5h)']]) {
-    let segment = [], last = 0;
-    const flush = () => { if (segment.length > 1) parts.push(`<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${segment.join(' ')}"/>`); segment = []; };
+    let segment = [], xs = [], last = 0;
+    const flush = () => {
+      if (segment.length > 1) {
+        parts.push(`<polygon fill="${color}" fill-opacity="0.1" points="${xs[0]},${baseY} ${segment.join(' ')} ${xs.at(-1)},${baseY}"/>`);
+        parts.push(`<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${segment.join(' ')}"/>`);
+      }
+      segment = []; xs = [];
+    };
     for (const point of history) {
       if (point.t < start || point[key] === null) continue;
       if (last && point.t - last > 3600000) flush();
-      segment.push(`${x(point.t).toFixed(1)},${y(point[key]).toFixed(1)}`); last = point.t;
+      const px = x(point.t).toFixed(1);
+      xs.push(px);
+      segment.push(`${px},${y(point[key]).toFixed(1)}`); last = point.t;
     }
     flush();
   }
@@ -626,7 +680,8 @@ function renderModels(modelStats, summary) {
     const ratio = total(summary) ? 100 * total(stats) / total(summary) : 0;
     const cost = Pricing.estimate(model, stats);
     const rateLabel = cost ? `$${cost.rate.input} / $${cost.rate.cached} / $${cost.rate.output}${isClaude ? t('writeRate', cost.rate.write) : ''}` : t('noRate');
-    return `<tr><td class="model-name">${escapeHtml(model)}<span class="meta" title="${escapeHtml(t('rateTooltip'))}">${escapeHtml(rateLabel)}</span></td><td class="num">${num(total(stats))}<span class="meta cost-detail">${ratio.toFixed(1)}%</span></td>${costCell(ordinary(stats), cost?.input ?? null)}${costCell(stats.cached_input_tokens, cost?.cached ?? null)}${isClaude ? costCell(stats.cache_write_input_tokens, cost?.write ?? null) : ''}${costCell(stats.output_tokens, cost?.output ?? null)}<td class="num model-cost">${cost ? escapeHtml(money(cost.total)) : `<span class="unpriced">${escapeHtml(t('unpriced'))}</span>`}</td></tr>`;
+    const displayName = modelDisplay(model);
+    return `<tr><td class="model-name">${escapeHtml(displayName)}<span class="meta" title="${escapeHtml(t('rateTooltip'))}">${escapeHtml(rateLabel)}</span></td><td class="num">${num(total(stats))}<span class="meta cost-detail share-wrap"><span class="share-bar"><i style="width:${Math.min(100, ratio).toFixed(1)}%"></i></span><span class="share-pct">${ratio.toFixed(1)}%</span></span></td>${costCell(ordinary(stats), cost?.input ?? null)}${costCell(stats.cached_input_tokens, cost?.cached ?? null)}${isClaude ? costCell(stats.cache_write_input_tokens, cost?.write ?? null) : ''}${costCell(stats.output_tokens, cost?.output ?? null)}<td class="num model-cost">${cost ? escapeHtml(money(cost.total)) : `<span class="unpriced">${escapeHtml(t('unpriced'))}</span>`}</td></tr>`;
   }).join('') || `<tr><td colspan="${modelColumns}" class="empty">${escapeHtml(t('noModelUsage'))}</td></tr>`;
   $('modelTotals').innerHTML = sortedModels.length > 1 ? `<tr><td><strong>${escapeHtml(t('modelTotal'))}</strong></td><td class="num">${num(total(summary))}</td>${costCell(ordinary(summary), priced ? costs.input : null)}${costCell(summary.cached_input_tokens, priced ? costs.cached : null)}${isClaude ? costCell(summary.cache_write_input_tokens, priced ? costs.write : null) : ''}${costCell(summary.output_tokens, priced ? costs.output : null)}<td class="num model-cost">${priced ? escapeHtml(money(costs.total)) : '—'}</td></tr>` : '';
   const amount = priced ? money(costs.total) : '—';
@@ -698,6 +753,7 @@ function renderHistory(summary) {
   drawTrend(range);
 }
 function drawTrend(range) {
+  hideChartTip();
   if (!trendRows.length) { $('trend').innerHTML = `<div class="empty">${escapeHtml(t('noTrendData'))}</div>`; return; }
   const width = Math.max($('trend').clientWidth - 24 || 900, trendRows.length * 14), height = 230, left = 52, right = 12, top = 14, bottom = 30;
   const plotHeight = height - top - bottom, plotWidth = width - left - right;
@@ -712,7 +768,7 @@ function drawTrend(range) {
   trendRows.forEach((row, index) => {
     const x = left + step * (index + .5) - barWidth / 2;
     let y = top + plotHeight;
-    elements.push(`<g class="trend-bar" tabindex="0" role="button" aria-label="${escapeHtml(t('viewPeriodAria', row.label))}" data-period-start="${row.start < range.start ? range.start : row.start}" data-period-end="${row.end > range.end ? range.end : row.end}"><title>${escapeHtml(row.label)}\n${t('tooltipTotal')} ${num(total(row.stats))}\n${t('input')} ${num(ordinary(row.stats))}\n${t('cacheRead')} ${num(row.stats.cached_input_tokens)}${isClaude ? `\n${t('cacheWrite')} ${num(row.stats.cache_write_input_tokens)}` : ''}\n${t('output')} ${num(row.stats.output_tokens)}</title><rect class="hit" x="${x - 2}" y="${top}" width="${barWidth + 4}" height="${plotHeight}" fill="transparent"/>`);
+    elements.push(`<g class="trend-bar" tabindex="0" role="button" data-trend-index="${index}" aria-label="${escapeHtml(t('viewPeriodAria', row.label))}" data-period-start="${row.start < range.start ? range.start : row.start}" data-period-end="${row.end > range.end ? range.end : row.end}"><title>${escapeHtml(row.label)}\n${t('tooltipTotal')} ${num(total(row.stats))}\n${t('input')} ${num(ordinary(row.stats))}\n${t('cacheRead')} ${num(row.stats.cached_input_tokens)}${isClaude ? `\n${t('cacheWrite')} ${num(row.stats.cache_write_input_tokens)}` : ''}\n${t('output')} ${num(row.stats.output_tokens)}</title><rect class="hit" x="${x - 2}" y="${top}" width="${barWidth + 4}" height="${plotHeight}" fill="transparent"/>`);
     const segments = [[ordinary(row.stats), 's-input'], [row.stats.cached_input_tokens, 's-cached'], ...(isClaude ? [[row.stats.cache_write_input_tokens, 's-write']] : []), [row.stats.output_tokens, 's-output']];
     for (const [value, className] of segments) {
       const barHeight = value / maximum * plotHeight; y -= barHeight;
@@ -834,6 +890,45 @@ async function syncRates() {
 }
 for (const button of document.querySelectorAll('[data-range]')) button.addEventListener('click', () => setRange(button.dataset.range));
 $('langSelect')?.addEventListener('change', event => setLanguage(event.target.value));
+$('themeToggle')?.addEventListener('click', () => {
+  theme = THEME_MODES[(THEME_MODES.indexOf(theme) + 1) % THEME_MODES.length];
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem('token-pulse-theme', theme); } catch {}
+  applyTheme();
+});
+function hideChartTip() { const tip = $('chartTip'); if (tip) tip.hidden = true; }
+function showChartTip(bar, clientX, clientY) {
+  const tip = $('chartTip'), row = trendRows[Number(bar?.dataset?.trendIndex)];
+  if (!tip || !row) { hideChartTip(); return; }
+  const stats = row.stats;
+  const items = [
+    ['s-input', t('input'), ordinary(stats)],
+    ['s-cached', t('cacheRead'), stats.cached_input_tokens],
+    ...(isClaude ? [['s-write', t('cacheWrite'), stats.cache_write_input_tokens]] : []),
+    ['s-output', t('output'), stats.output_tokens],
+  ];
+  tip.innerHTML = `<div class="chart-tip-head"><span>${escapeHtml(row.label)}</span><span>${num(total(stats))}</span></div>${items.map(([cls, label, val]) => `<div class="chart-tip-row"><span><i class="${cls}"></i>${escapeHtml(label)}</span><strong>${num(val)}</strong></div>`).join('')}<div class="chart-tip-hint">${escapeHtml(t('clickToFilter'))}</div>`;
+  tip.hidden = false;
+  const vw = window.innerWidth || 1200, vh = window.innerHeight || 800;
+  const tw = tip.offsetWidth || 200, th = tip.offsetHeight || 130;
+  const left = Math.min(vw - tw - 12, Math.max(12, clientX + 14));
+  const top = clientY + 14 + th > vh - 12 ? Math.max(12, clientY - th - 14) : clientY + 14;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+$('trend').addEventListener('mousemove', event => {
+  const bar = event.target?.closest?.('[data-trend-index]');
+  if (!bar) { hideChartTip(); return; }
+  showChartTip(bar, event.clientX, event.clientY);
+});
+$('trend').addEventListener('mouseleave', hideChartTip);
+$('trend').addEventListener('focusin', event => {
+  const bar = event.target?.closest?.('[data-trend-index]');
+  if (!bar || !bar.getBoundingClientRect) return;
+  const rect = bar.getBoundingClientRect();
+  showChartTip(bar, rect.left + rect.width / 2, rect.top + 16);
+});
+$('trend').addEventListener('focusout', hideChartTip);
+window.addEventListener?.('scroll', hideChartTip, true);
 $('syncRates')?.addEventListener('click', syncRates);
 $('supplier').addEventListener('change', render);
 for (const id of ['from', 'to']) $(id).addEventListener('change', () => { if ($('from').value && $('to').value && $('from').value > $('to').value) $(id === 'from' ? 'to' : 'from').value = $(id).value; selectedRange = 'custom'; markPreset(null); render(); });

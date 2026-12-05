@@ -9,7 +9,7 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1/models';
 
 const EXCLUDED_SUFFIX_RE = /(?:-(?:batch|flex|priority|realtime|audio|transcribe|tts|image|search|deep-research))$/i;
 const OPENAI_MODEL_RE = /^(?:gpt-[\d.]+(?:-[a-z0-9.]+)*|o\d+(?:-[a-z0-9.]+)*|codex-[a-z0-9.-]+)$/;
-const GEMINI_MODEL_RE = /^gemini-[\d.]+-(?:pro|flash|flash-lite|carbon|argon|hydrogen)(?:-[a-z0-9.-]+)*$/;
+const GEMINI_MODEL_RE = /^gemini-[\d.]+-(?:pro|flash|flash-lite|carbon|argon|neon|hydrogen)(?:-[a-z0-9.-]+)*$/;
 const CLAUDE_MODEL_RE = /^claude-(?:opus|sonnet|haiku|fable|mythos)-[\d-]+$/;
 
 function roundRate(value) {

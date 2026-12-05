@@ -58,7 +58,8 @@
         }
 
         @media (prefers-color-scheme: dark) {
-            :root {
+            :root:not([data-theme="light"]) {
+                color-scheme: dark;
                 --bg: #0c0e12;
                 --surface: #14181f;
                 --surface-2: #1a1f28;
@@ -85,6 +86,37 @@
             }
         }
 
+        :root[data-theme="light"] {
+            color-scheme: light;
+        }
+
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --bg: #0c0e12;
+            --surface: #14181f;
+            --surface-2: #1a1f28;
+            --ink: #eef0f5;
+            --muted: #9aa3b2;
+            --faint: #6b7485;
+            --line: #232934;
+            --line-strong: #323a49;
+            --s-cached: #3b5d9e;
+            --up: #fb923c;
+            --up-soft: rgba(251, 146, 60, .14);
+            --up-border: rgba(251, 146, 60, .28);
+            --down: #34d399;
+            --down-soft: rgba(52, 211, 153, .14);
+            --down-border: rgba(52, 211, 153, .28);
+            --warn-bg: #271e10;
+            --warn-border: #4a371a;
+            --warn-ink: #f5c27a;
+            --err-bg: #2a1416;
+            --err-border: #532428;
+            --err-ink: #f49c94;
+            --shadow: inset 0 1px 0 rgba(255, 255, 255, .03), 0 8px 24px -14px rgba(0, 0, 0, .6);
+            --shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .05), 0 10px 28px -14px rgba(0, 0, 0, .75);
+        }
+
         * { box-sizing: border-box }
 
         body {
@@ -98,11 +130,10 @@
 
         main { max-width: 1280px; margin: auto; padding: 24px 28px 44px }
         [hidden] { display: none !important }
-        .claude-only, .antigravity-only { display: none }
-        body.claude .claude-only { display: revert }
-        body.claude .codex-only { display: none }
-        body.antigravity .antigravity-only { display: revert }
-        body.antigravity .codex-only { display: none }
+        body:not(.claude) .claude-only,
+        body:not(.antigravity) .antigravity-only,
+        body.claude .codex-only,
+        body.antigravity .codex-only { display: none !important }
 
         button, input, select { font: inherit; color: inherit }
 
@@ -339,8 +370,9 @@
         .range-note { color: var(--faint); font-size: 12px; margin: 0 0 16px; display: flex; gap: 6px; flex-wrap: wrap }
 
         /* KPI cards */
-        .cards { display: grid; grid-template-columns: 1.45fr repeat(3, 1fr); gap: 12px; margin-bottom: 16px }
-        body.claude .cards { grid-template-columns: 1.45fr repeat(4, 1fr) }
+        .cards { display: grid; grid-template-columns: minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px }
+        body.claude .cards { grid-template-columns: minmax(0, 1.35fr) repeat(4, minmax(0, 1fr)) }
+        body.claude .card { padding: 16px 16px }
         .card {
             background: var(--surface);
             border: 1px solid var(--line);
@@ -348,8 +380,77 @@
             box-shadow: var(--shadow);
             padding: 18px 20px;
             min-width: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
             transition: border-color .18s, box-shadow .18s
         }
+        .card-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 22px }
+        .theme-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 0 10px;
+            color: var(--muted)
+        }
+        .theme-btn:hover:not(:disabled) { color: var(--ink) }
+        .theme-btn svg { width: 14px; height: 14px; flex: none }
+        .search-box { position: relative; display: inline-flex; align-items: center }
+        .search-box svg {
+            position: absolute;
+            left: 10px;
+            width: 14px;
+            height: 14px;
+            color: var(--faint);
+            pointer-events: none
+        }
+        .search-box input { padding-left: 30px }
+        .model-chip {
+            display: inline-block;
+            max-width: 170px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            vertical-align: middle;
+            padding: 2px 8px;
+            border-radius: 6px;
+            background: var(--surface-2);
+            border: 1px solid var(--line);
+            font-size: 12px;
+            color: var(--muted)
+        }
+        .share-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; overflow: visible }
+        .share-pct { min-width: 3.5em; text-align: right }
+        .share-bar {
+            display: inline-block;
+            width: 48px;
+            height: 4px;
+            border-radius: 99px;
+            background: var(--line);
+            overflow: hidden;
+            flex: none
+        }
+        .share-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px }
+        .chart-tip {
+            position: fixed;
+            z-index: 40;
+            pointer-events: none;
+            min-width: 185px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: var(--surface);
+            border: 1px solid var(--line-strong);
+            box-shadow: 0 12px 30px -10px rgba(15, 23, 42, .25);
+            font-size: 12px;
+            line-height: 1.5;
+            font-variant-numeric: tabular-nums
+        }
+        .chart-tip-head { font-weight: 650; color: var(--ink); margin-bottom: 6px; padding-bottom: 5px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px }
+        .chart-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; color: var(--muted) }
+        .chart-tip-row span:first-child { display: inline-flex; align-items: center; gap: 6px }
+        .chart-tip-row i { width: 7px; height: 7px; border-radius: 2px; display: inline-block }
+        .chart-tip-row strong { color: var(--ink); font-weight: 600 }
+        .chart-tip-hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 11px; color: var(--faint) }
         .card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-hover) }
         .card .label { font-size: 12px; font-weight: 500; color: var(--muted); display: flex; align-items: center; gap: 7px }
         .card .label i { width: 8px; height: 8px; border-radius: 3px; display: inline-block }
@@ -558,7 +659,7 @@
         @media (max-width: 640px) {
             main { padding: 16px 16px 32px }
             .statistics { grid-template-columns: repeat(2, 1fr) }
-            #search { width: 100% }
+            .search-box, #search { width: 100% }
             .tools { width: 100% }
             footer { flex-direction: column; gap: 10px }
         }
@@ -595,6 +696,10 @@
                         <option value="zh-CN">简体中文</option>
                     </select>
                 </label>
+                <button id="themeToggle" class="theme-btn" type="button" title="Switch theme" aria-label="Switch theme">
+                    <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                    <span id="themeLabel">Auto</span>
+                </button>
                 <button id="pause" data-i18n="pause">Pause</button>
                 <button id="refresh" data-i18n="refresh">Refresh</button>
                 <button id="export" data-i18n="exportCsv">Export CSV</button>
@@ -677,24 +782,32 @@
                     <div class="sub" id="taskcount"></div>
                 </div>
                 <div class="card">
-                    <div class="label"><i class="s-input"></i><span data-i18n="input">Input</span></div>
-                    <div class="value" id="input">—</div>
-                    <span class="delta" id="inputDelta"></span>
+                    <div>
+                        <div class="label"><i class="s-input"></i><span data-i18n="input">Input</span></div>
+                        <div class="value" id="input">—</div>
+                    </div>
+                    <div class="card-foot"><span class="delta" id="inputDelta"></span></div>
                 </div>
                 <div class="card">
-                    <div class="label"><i class="s-cached"></i><span data-i18n="cacheRead">Cache Read</span></div>
-                    <div class="value" id="cached">—</div>
-                    <span class="sub" id="cacheRatio"></span> <span class="delta" id="cachedDelta"></span>
+                    <div>
+                        <div class="label"><i class="s-cached"></i><span data-i18n="cacheRead">Cache Read</span></div>
+                        <div class="value" id="cached">—</div>
+                    </div>
+                    <div class="card-foot"><span class="sub" id="cacheRatio"></span> <span class="delta" id="cachedDelta"></span></div>
                 </div>
                 <div class="card claude-only">
-                    <div class="label"><i class="s-write"></i><span data-i18n="cacheWrite">Cache Write</span></div>
-                    <div class="value" id="cacheWrite">—</div>
-                    <span class="delta" id="cacheWriteDelta"></span>
+                    <div>
+                        <div class="label"><i class="s-write"></i><span data-i18n="cacheWrite">Cache Write</span></div>
+                        <div class="value" id="cacheWrite">—</div>
+                    </div>
+                    <div class="card-foot"><span class="delta" id="cacheWriteDelta"></span></div>
                 </div>
                 <div class="card">
-                    <div class="label"><i class="s-output"></i><span data-i18n="output">Output</span></div>
-                    <div class="value" id="output">—</div>
-                    <span class="delta" id="outputDelta"></span>
+                    <div>
+                        <div class="label"><i class="s-output"></i><span data-i18n="output">Output</span></div>
+                        <div class="value" id="output">—</div>
+                    </div>
+                    <div class="card-foot"><span class="delta" id="outputDelta"></span></div>
                 </div>
             </section>
 
@@ -738,7 +851,10 @@
                 <div class="panelhead ruled">
                     <h2 data-i18n="tasksTitle">Tasks</h2>
                     <div class="tools">
-                        <input id="search" type="search" placeholder="Search tasks, models, folders" aria-label="Search tasks" data-i18n-placeholder="searchPlaceholder" data-i18n-aria="searchAria">
+                        <span class="search-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                            <input id="search" type="search" placeholder="Search tasks, models, folders" aria-label="Search tasks" data-i18n-placeholder="searchPlaceholder" data-i18n-aria="searchAria">
+                        </span>
                         <select id="sort" aria-label="Sort by" data-i18n-aria="sortAria">
                             <option value="tokens" data-i18n="sortTokens">By Usage</option>
                             <option value="recent" data-i18n="sortRecent">By Recency</option>
@@ -801,6 +917,7 @@
             <div><span id="source" class="path"></span><br><span id="coverage"></span></div>
             <div><button id="stop" data-i18n="stopServer">Stop Server</button></div>
         </footer>
+        <div id="chartTip" class="chart-tip" hidden></div>
     </main>
 </body>
 
