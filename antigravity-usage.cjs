@@ -30,6 +30,7 @@ function newAntigravityState(file) {
     carry: Buffer.alloc(0),
     malformed: 0,
     steps: new Map(),
+    lastModel: null,
     metadata: { id: convId, parentId: null, cwd: '', provider: 'Antigravity' },
   };
 }
@@ -56,6 +57,7 @@ function consumeAntigravityLine(state, line) {
   if (typeof entry.created_at === 'string' && Number.isFinite(Date.parse(entry.created_at))) {
     if (!meta.startedAt || entry.created_at < meta.startedAt) meta.startedAt = entry.created_at;
   }
+  if (typeof entry.model === 'string' && entry.model) state.lastModel = entry.model;
   const hasUsage = entry.input_tokens != null || entry.output_tokens != null || entry.cache_read_tokens != null;
   if (!hasUsage || !Number.isFinite(Date.parse(entry.created_at))) return;
   const usage = normalizeAntigravityUsage(entry);
@@ -63,7 +65,9 @@ function consumeAntigravityLine(state, line) {
   const key = entry.step_index != null
     ? `step:${entry.step_index}`
     : `time:${entry.created_at}:${entry.model || ''}`;
-  const step = { key, timestamp: entry.created_at, model: entry.model || '未知模型', usage };
+  // CHECKPOINT (context compaction) steps report usage without a model ID; they run on
+  // the conversation's current model, so attribute them to the most recent one seen.
+  const step = { key, timestamp: entry.created_at, model: entry.model || state.lastModel || '未知模型', usage };
   state.steps.set(key, mergeStep(state.steps.get(key), step));
 }
 
@@ -163,7 +167,7 @@ function readSummariesMetadata(root) {
     }
     return { byId, identities, metadataError: null };
   } catch (error) {
-    return { ...empty, metadataError: `Antigravity 会话摘要读取失败：${error.code || error.message}` };
+    return { ...empty, metadataError: `Failed to read Antigravity conversation summaries: ${error.code || error.message}` };
   } finally {
     db?.close();
   }
@@ -194,7 +198,7 @@ class AntigravityUsageStore {
           }
         }
       } catch (error) {
-        if (error.code !== 'ENOENT') this.historyLoadError = 'Antigravity 本地用量快照读取失败';
+        if (error.code !== 'ENOENT') this.historyLoadError = 'Failed to read local Antigravity usage snapshot';
       }
     }
   }
@@ -289,7 +293,7 @@ class AntigravityUsageStore {
         }
         this.lastHistoryWrite = Date.now();
       } catch (error) {
-        errors.push(`Antigravity 用量快照保存失败：${error.code || error.message}`);
+        errors.push(`Failed to save Antigravity usage snapshot: ${error.code || error.message}`);
       }
     }
 

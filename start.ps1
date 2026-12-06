@@ -42,7 +42,7 @@ try {
         $taskUsageOutput = Join-Path $taskUsageData 'server.log'
         $taskUsageErrors = Join-Path $taskUsageData 'server-error.log'
         # A separate hidden process keeps running after this launcher closes.
-        $taskUsageProcess = Start-Process -FilePath $taskUsageNode -ArgumentList @(('"' + $taskUsageScript + '"')) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $taskUsageOutput -RedirectStandardError $taskUsageErrors -PassThru
+        $taskUsageProcess = Start-Process -FilePath $taskUsageNode -ArgumentList @('--disable-warning=ExperimentalWarning', ('"' + $taskUsageScript + '"')) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $taskUsageOutput -RedirectStandardError $taskUsageErrors -PassThru
         $taskUsageTimer = [System.Diagnostics.Stopwatch]::StartNew()
         do {
             $taskUsageAddress = Find-UsageDashboard

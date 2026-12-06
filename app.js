@@ -24,6 +24,11 @@ const I18N = {
     themeDark: 'Dark',
     themeTitle: mode => `Theme: ${mode} (click to switch)`,
     unknownModel: 'Unknown model',
+    taskWord: 'Task',
+    subagentWord: 'Subagent',
+    claudeSessionWord: 'Claude session',
+    antigravitySessionWord: 'Antigravity session',
+    antigravityNote: 'Gemini 4 Carbon / Argon use standard post-2026-12-01 rates ($4/$0.20/$20); Neon ($3/$0.15/$15) and Hydrogen ($1.50/$0.075/$7.50) use official standard rates. Claude models (including effort suffixes such as -high) use Anthropic official rates.',
     clickToFilter: 'Click bar to filter this period',
     appTitle: 'Token Pulse',
     navLabel: 'Switch provider view',
@@ -184,6 +189,11 @@ const I18N = {
     themeDark: '深色',
     themeTitle: mode => `主题：${mode}（点击切换）`,
     unknownModel: '未知模型',
+    taskWord: '任务',
+    subagentWord: '子代理',
+    claudeSessionWord: 'Claude 会话',
+    antigravitySessionWord: 'Antigravity 会话',
+    antigravityNote: 'Gemini 4 Carbon / Argon 按 2026-12-01 起生效的官方标准单价估算（$4/$0.20/$20）；Neon（$3/$0.15/$15）与 Hydrogen（$1.50/$0.075/$7.50）按官方标准单价估算。Claude 模型（含 -high 等档位后缀）按 Anthropic 官方单价估算。',
     clickToFilter: '点击柱条筛选该周期',
     appTitle: 'Token Pulse',
     navLabel: '切换统计页面',
@@ -352,6 +362,9 @@ const locale = () => I18N[lang].locale || 'en-US';
 const num = value => new Intl.NumberFormat(locale()).format(value || 0);
 const formatTime = value => value ? new Intl.DateTimeFormat(locale(), { timeZone: 'Asia/Singapore', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) : '—';
 const supplierLabel = value => value === '未标注' ? t('unlabeled') : value;
+const TITLE_FALLBACKS = { '任务': 'taskWord', '子代理': 'subagentWord', 'Claude 会话': 'claudeSessionWord', 'Antigravity 会话': 'antigravitySessionWord' };
+// Backend fallback titles are stored in Chinese; show them in the selected language.
+const titleDisplay = value => String(value ?? '').replace(/^(任务|子代理|Claude 会话|Antigravity 会话)(?= )/, word => t(TITLE_FALLBACKS[word]));
 const modelDisplay = value => value === '未知模型' || value === '未记录' ? t('unknownModel') : value;
 const THEME_MODES = ['auto', 'light', 'dark'];
 const THEME_ICONS = {
@@ -384,6 +397,7 @@ function applyTheme() {
 }
 
 let data = null, selectedRange = 'today', paused = false, fetching = false, stopped = false, lastError = '', visibleGroups = [];
+let dataFingerprint = '';
 let trendRows = [];
 let retainedRows = [];
 let ratesSyncInfo = { syncing: false, updatedAt: null, total: 0, added: null, error: '' };
@@ -434,7 +448,7 @@ function applyStaticLanguage() {
   } else if (isAntigravity) {
     $('pricingSource').textContent = t('geminiRates');
     $('pricingSource').href = Pricing.source;
-    $('antigravityPricingNote').textContent = t('geminiNote');
+    $('antigravityPricingNote').textContent = t('antigravityNote');
   } else {
     $('pricingSource').textContent = t('openaiRates');
     $('geminiPricingSource').textContent = t('geminiRates');
@@ -525,7 +539,7 @@ function selectedGroups(from = $('from').value, to = $('to').value) {
     }
     const sessionDay = session.startedAt ? new Intl.DateTimeFormat('en-CA', { timeZone: data.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(session.startedAt)) : '';
     const rootId = rootFor(session, byId), root = byId.get(rootId);
-    if (!groups.has(rootId)) groups.set(rootId, { id: rootId, title: root?.title || t('parentTaskFallback', rootId.slice(0, 8)), cwd: root?.cwd || session.cwd,
+    if (!groups.has(rootId)) groups.set(rootId, { id: rootId, title: titleDisplay(root?.title) || t('parentTaskFallback', rootId.slice(0, 8)), cwd: root?.cwd || session.cwd,
       stats: empty(), models: new Map(), latestAt: '', updates: 0, sessions: [], searchText: '' });
     const group = groups.get(rootId);
     if (!updates && (session.records || !sessionDay || (from && sessionDay < from) || (to && sessionDay > to))) continue;
@@ -533,7 +547,7 @@ function selectedGroups(from = $('from').value, to = $('to').value) {
     sum(group.stats, stats); group.updates += updates;
     if (latestAt > group.latestAt) group.latestAt = latestAt;
     for (const [model, value] of models) { if (!group.models.has(model)) group.models.set(model, empty()); sum(group.models.get(model), value); }
-    group.sessions.push({ ...session, buckets, stats, models, latestAt, updates });
+    group.sessions.push({ ...session, title: titleDisplay(session.title), buckets, stats, models, latestAt, updates });
   }
   const query = $('search').value.trim().toLocaleLowerCase();
   return [...groups.values()].filter(group => group.sessions.length && (!query || [group.title, group.cwd, group.searchText].join(' ').toLocaleLowerCase().includes(query)))
@@ -809,10 +823,16 @@ async function refresh() {
     const response = await fetch(`/api/usage?provider=${provider}`, { cache: 'no-store' });
     const next = await response.json();
     if (!response.ok) throw new Error(next.error || t('readFailed'));
+    // Polling returns a fresh scannedAt every time. Re-render only when the usage itself
+    // changed, so hover tooltips, focus and text selection survive idle refreshes.
+    const { scannedAt: _scannedAt, ...content } = next;
+    const fingerprint = JSON.stringify(content), changed = fingerprint !== dataFingerprint;
+    dataFingerprint = fingerprint;
     const dayChanged = data && data.today !== next.today;
     const first = !data; data = next; lastError = '';
     if (first) { $('period').value = data.today; setRange(selectedRange); }
-    else if (dayChanged && ['today', 'week', 'month', 'all'].includes(selectedRange)) setRange(selectedRange); else render();
+    else if (dayChanged && ['today', 'week', 'month', 'all'].includes(selectedRange)) setRange(selectedRange);
+    else if (changed) render();
     $('error').style.display = 'none';
     $('dot').classList.toggle('off', paused);
     updateStatusText();

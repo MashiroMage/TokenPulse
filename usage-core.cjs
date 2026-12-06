@@ -7,7 +7,7 @@ const { readMetadata } = require('./metadata.cjs');
 const { normalizeProvider } = require('./pricing.js');
 
 const FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
-const dateFormatters = new Map();
+const dateFormatters = new Map(), dayCaches = new Map(), signatures = new WeakMap();
 const blank = () => Object.fromEntries(FIELDS.map(k => [k, 0]));
 const isTimestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 function normalize(value) {
@@ -30,10 +30,21 @@ function difference(current, previous, last = null, previousLast = null) {
   return { value: reset ? current : Object.fromEntries(FIELDS.map(k => [k, correction ? current[k] - previous[k] : Math.max(0, current[k] - previous[k])])), reset, correction };
 }
 function dateKey(timestamp, timeZone) {
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return null;
-  if (!dateFormatters.has(timeZone)) dateFormatters.set(timeZone, new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }));
-  return dateFormatters.get(timeZone).format(date);
+  const time = new Date(timestamp).getTime();
+  if (!Number.isFinite(time)) return null;
+  // Intl formatting dominates large scans. Modern UTC offsets are whole minutes, so the
+  // local calendar day is constant within a UTC minute and can be memoized per minute.
+  const minute = Math.floor(time / 60000);
+  let cache = dayCaches.get(timeZone);
+  if (!cache) dayCaches.set(timeZone, cache = new Map());
+  let day = cache.get(minute);
+  if (day === undefined) {
+    if (!dateFormatters.has(timeZone)) dateFormatters.set(timeZone, new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }));
+    if (cache.size >= 200000) cache.clear();
+    day = dateFormatters.get(timeZone).format(time);
+    cache.set(minute, day);
+  }
+  return day;
 }
 function filesUnder(folder) {
   try {
@@ -123,7 +134,13 @@ function updateFile(file, state, parseLine = consumeLine, createState = newFileS
   return state;
 }
 function signature(snapshot) {
-  return JSON.stringify([snapshot.timestamp, snapshot.ordinal, snapshot.total, snapshot.last]);
+  // Snapshots are immutable once parsed or loaded, so cache their identity strings.
+  let value = signatures.get(snapshot);
+  if (value === undefined) {
+    value = JSON.stringify([snapshot.timestamp, snapshot.ordinal, snapshot.total, snapshot.last]);
+    signatures.set(snapshot, value);
+  }
+  return value;
 }
 function snapshotKey(snapshot) {
   return Number.isSafeInteger(snapshot.ordinal) ? JSON.stringify([snapshot.timestamp, snapshot.ordinal]) : signature(snapshot);
@@ -243,7 +260,7 @@ class UsageStore {
           }
           this.duplicateOwners = new Map(saved.duplicateOwners || []);
         }
-      } catch (error) { if (error.code !== 'ENOENT') this.historyLoadError = '本地用量快照读取失败'; }
+      } catch (error) { if (error.code !== 'ENOENT') this.historyLoadError = 'Failed to read local usage snapshot'; }
     }
   }
   scan(force = false) {
@@ -300,7 +317,7 @@ class UsageStore {
           this.historyContent = content;
         }
         this.lastHistoryWrite = Date.now();
-      } catch (error) { errors.push(`用量快照保存失败：${error.code || error.message}`); }
+      } catch (error) { errors.push(`Failed to save usage snapshot: ${error.code || error.message}`); }
     }
     this.scannedAt = Date.now();
     this.cached = { ...summary, ...metadata,

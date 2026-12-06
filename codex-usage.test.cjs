@@ -559,3 +559,26 @@ test('supplier choice survives refresh and combines with search, empty ranges an
   assert.equal(trendTotal(context), 0);
   assert.equal(element('supplier').value, 'cube');
 });
+
+test('polling with unchanged usage keeps the rendered DOM and only refreshes the status time', async () => {
+  const data = fixtureData(), { context, element } = await panel(data);
+  element('tasks').innerHTML = 'kept';
+  data.scannedAt = '2026-11-12T02:00:05Z';
+  await context.refresh();
+  assert.equal(element('tasks').innerHTML, 'kept');
+  assert.ok(element('status').textContent.length > 0);
+  data.sessions.push(session('fresh', 'cube', [bucket('2026-11-12', 'cube/gpt-6.1-sol')]));
+  await context.refresh();
+  assert.notEqual(element('tasks').innerHTML, 'kept');
+  assert.equal(element('total').textContent, '8,525,000');
+});
+
+test('backend fallback titles follow the selected language', async () => {
+  const data = fixtureData();
+  data.sessions = [session('abcdef123456', 'openai', [bucket('2026-11-12', 'gpt-6.1-sol')])];
+  data.sessions[0].title = '任务 abcdef12';
+  const { context, element } = await panel(data);
+  assert.equal(context.view.groups()[0].title, 'Task abcdef12');
+  element('langSelect').listeners.change({ target: { value: 'zh-CN' } });
+  assert.equal(context.view.groups()[0].title, '任务 abcdef12');
+});

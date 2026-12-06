@@ -83,6 +83,22 @@ test('scans transcript.jsonl, ignores chunks and transcript_full, deduplicates s
   assert.equal(totals(store.scan(true)), 3420);
 });
 
+test('checkpoint steps without a model ID inherit the preceding model of the same conversation', t => {
+  const f = fixture(t);
+  const checkpoint = (index, usage) => ({ step_index: index, source: 'SYSTEM', type: 'CHECKPOINT', status: 'DONE',
+    created_at: '2026-11-24T16:05:00Z', content: secret, ...usage });
+  writeTranscript(f.brain, 'conv-orphan', [checkpoint(1, { input_tokens: 5, output_tokens: 1 })]);
+  writeTranscript(f.brain, 'conv-main', [
+    step(1, { input_tokens: 100, output_tokens: 10 }, { model: 'gemini-4-neon-high' }),
+    checkpoint(2, { input_tokens: 50, cache_read_tokens: 500, output_tokens: 20 }),
+    step(3, { input_tokens: 10, output_tokens: 1 }),
+  ]);
+  const data = new AntigravityUsageStore(f.root).scan(true);
+  const models = id => data.sessions.find(session => session.id === id).buckets.map(b => [b.model, b.input_tokens + b.output_tokens]);
+  assert.deepEqual(models('conv-main'), [['gemini-4-neon-high', 680], ['gemini-4-hydrogen-high', 11]]);
+  assert.deepEqual(models('conv-orphan'), [['未知模型', 6]]);
+});
+
 test('reads a replaced Antigravity transcript and counts overlapping steps once', t => {
   const f = fixture(t);
   const shared = step(1, { input_tokens: 10, output_tokens: 1 });
@@ -170,7 +186,11 @@ test('Antigravity pricing strips effort and thinking suffixes without guessing u
   assert.deepEqual(Pricing.estimate('gemini-4-hydrogen-tiered-high', stats), hydrogen);
   assert.ok(Pricing.estimate('claude-sonnet-4-6-thinking', stats));
   assert.deepEqual(Pricing.estimate('cube/claude-sonnet-4-6:thinking', stats), Pricing.estimate('claude-sonnet-4-6', stats));
-  for (const model of ['gemini-4-unknown-high', 'agentrouter/gemini-4-carbon:unknown', 'relay/custom/gemini-4-carbon']) {
+  for (const model of ['claude-opus-5-5-high', 'claude-opus-5-5:xhigh', 'claude-opus-5-5-thinking-high']) {
+    assert.deepEqual(Pricing.estimate(model, stats), Pricing.estimate('claude-opus-5-5', stats));
+  }
+  assert.equal(Pricing.normalizeModel('claude-sonnet-4-6-20260101-thinking'), 'claude-sonnet-4-6-20260101');
+  for (const model of ['gemini-4-unknown-high', 'agentrouter/gemini-4-carbon:unknown', 'relay/custom/gemini-4-carbon', 'claude-opus-5-5-turbo']) {
     assert.equal(Pricing.estimate(model, stats), null);
   }
 });

@@ -24,7 +24,7 @@ function readMetadata(root, detailedIds) {
       cwd: row.cwd || '', archived: Boolean(row.archived), parentId: parents.get(row.id) || null,
     })).sort((a, b) => b.tokens - a.tokens);
     return { identities, retainedSummaries, metadataError: null };
-  } catch (error) { return error.code === 'ENOENT' ? empty : { ...empty, metadataError: `数据库摘要读取失败：${error.code || error.message}` }; }
+  } catch (error) { return error.code === 'ENOENT' ? empty : { ...empty, metadataError: `Failed to read database summary: ${error.code || error.message}` }; }
   finally { db?.close(); }
 }
 module.exports = { readMetadata };

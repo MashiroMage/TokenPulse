@@ -73,7 +73,7 @@ function readTitles(projects, errors) {
         title: entry.customTitle || entry.summary || '', cwd: entry.projectPath || '',
         startedAt: Number.isFinite(Date.parse(entry.created)) ? entry.created : null,
       });
-    } catch (error) { if (error.code !== 'ENOENT') errors.push(`sessions-index: ${error.code || '格式错误'}`); }
+    } catch (error) { if (error.code !== 'ENOENT') errors.push(`sessions-index: ${error.code || 'invalid format'}`); }
   }
   return titles;
 }
@@ -91,7 +91,7 @@ class ClaudeUsageStore {
             this.history.set(session.id, { metadata: session.metadata, requests: new Map(session.requests.map(request => [request.key, request])) });
           }
         }
-      } catch (error) { if (error.code !== 'ENOENT') this.historyLoadError = 'Claude 本地用量快照读取失败'; }
+      } catch (error) { if (error.code !== 'ENOENT') this.historyLoadError = 'Failed to read local Claude usage snapshot'; }
     }
   }
   scan(force = false) {
@@ -162,7 +162,7 @@ class ClaudeUsageStore {
           fs.renameSync(`${this.historyPath}.tmp`, this.historyPath); this.historyContent = content;
         }
         this.lastHistoryWrite = Date.now();
-      } catch (error) { errors.push(`Claude 用量快照保存失败：${error.code || error.message}`); }
+      } catch (error) { errors.push(`Failed to save Claude usage snapshot: ${error.code || error.message}`); }
     }
     this.scannedAt = Date.now();
     this.cached = { sessions, identities: [], retainedSummaries: [], metadataError: null,

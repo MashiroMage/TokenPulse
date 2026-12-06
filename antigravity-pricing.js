@@ -4,13 +4,14 @@
   const ClaudePricing = typeof require === 'function' ? require('./claude-pricing.js') : scope.ClaudePricing;
 
   const GEMINI_EFFORT_RE = /^(gemini-[\d.]+-(?:carbon|argon|neon|hydrogen|pro|flash(?:-lite)?))(?:-tiered)?(?:[-:](?:minimal|low|medium|high|xhigh))?$/;
-  const CLAUDE_THINKING_RE = /^(claude-(?:sonnet|opus|haiku|fable|mythos)-[\d-]+)[-:]thinking$/;
+  // Antigravity appends thinking/effort variants to Claude IDs as well, e.g. claude-opus-5-5-high.
+  const CLAUDE_VARIANT_RE = /^(claude-(?:sonnet|opus|haiku|fable|mythos)-\d+(?:-\d+)*)(?:[-:](?:thinking|minimal|low|medium|high|xhigh|max))+$/;
 
   function normalizeModel(model) {
     const base = UsagePricing.splitModel(model).model.replace(/^models\//, '');
     const gemini = base.match(GEMINI_EFFORT_RE);
     if (gemini) return gemini[1];
-    const claude = base.match(CLAUDE_THINKING_RE);
+    const claude = base.match(CLAUDE_VARIANT_RE);
     if (claude) return claude[1];
     return base;
   }
