@@ -489,14 +489,14 @@ function rootFor(session, byId) {
   return root;
 }
 function supplierFor(model, fallbackProvider) { return window.UsagePricing.splitModel(model, fallbackProvider).provider; }
-function selectedSupplier() { return isCodex ? $('supplier').value : ''; }
+function selectedSupplier() { return isClaude ? '' : $('supplier').value; }
 function matchesSupplier(model, fallbackProvider) {
   const supplier = selectedSupplier();
   return !supplier || supplierFor(model, fallbackProvider) === supplier;
 }
 function supplierBuckets(session) { return session.buckets.filter(bucket => matchesSupplier(bucket.model, session.provider)); }
 function renderSuppliers() {
-  if (!isCodex) return;
+  if (isClaude) return;
   const suppliers = new Set();
   for (const session of data.sessions) {
     if (!session.buckets.length) suppliers.add(supplierFor('', session.provider));

@@ -3,12 +3,11 @@
   const UsagePricing = typeof require === 'function' ? require('./pricing.js') : scope.UsagePricing;
   const ClaudePricing = typeof require === 'function' ? require('./claude-pricing.js') : scope.ClaudePricing;
 
-  // Antigravity tier/effort/thinking suffixes (e.g. gemini-4-neon-high, gemini-4-hydrogen-tiered-high) share the base model's token rates.
-  const GEMINI_EFFORT_RE = /^(gemini-[\d.]+-(?:carbon|argon|neon|hydrogen))(?:-tiered)?(?:-(?:minimal|low|medium|high|xhigh))?$/;
-  const CLAUDE_THINKING_RE = /^(claude-(?:sonnet|opus|haiku|fable|mythos)-[\d-]+)-thinking$/;
+  const GEMINI_EFFORT_RE = /^(gemini-[\d.]+-(?:carbon|argon|neon|hydrogen|pro|flash(?:-lite)?))(?:-tiered)?(?:[-:](?:minimal|low|medium|high|xhigh))?$/;
+  const CLAUDE_THINKING_RE = /^(claude-(?:sonnet|opus|haiku|fable|mythos)-[\d-]+)[-:]thinking$/;
 
   function normalizeModel(model) {
-    const base = UsagePricing.splitModel(model).model;
+    const base = UsagePricing.splitModel(model).model.replace(/^models\//, '');
     const gemini = base.match(GEMINI_EFFORT_RE);
     if (gemini) return gemini[1];
     const claude = base.match(CLAUDE_THINKING_RE);
@@ -18,6 +17,7 @@
 
   function estimate(model, stats) {
     const normalized = normalizeModel(model);
+    if (normalized.includes('/')) return null;
     const geminiCost = UsagePricing.estimate(normalized, stats);
     if (geminiCost) return geminiCost;
     if (ClaudePricing) {

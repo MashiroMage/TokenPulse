@@ -158,24 +158,31 @@ test('Antigravity pricing strips effort and thinking suffixes without guessing u
   assert.equal(hydrogen.cached, 0.015);
   assert.equal(hydrogen.output, 0.75);
   assert.ok(Math.abs(hydrogen.total - 1.965) < 1e-10);
-  assert.deepEqual(Pricing.estimate('google/models/gemini-4-carbon-low', stats), Pricing.estimate('gemini-4-carbon', stats));
+  const carbon = Pricing.estimate('gemini-4-carbon', stats);
+  assert.deepEqual(carbon.rate, { input: 4, cached: 0.2, output: 20 });
+  for (const model of ['agentrouter/gemini-4-carbon:high', 'google/models/gemini-4-carbon-low', 'cube/models/gemini-4-carbon-tiered:high']) {
+    assert.deepEqual(Pricing.estimate(model, stats), carbon);
+  }
   assert.deepEqual(Pricing.estimate('gemini-4-argon-high', stats), Pricing.estimate('gemini-4-argon', stats));
   const neon = Pricing.estimate('gemini-4-neon-high', stats);
   assert.ok(Math.abs(neon.total - 3.93) < 1e-10);
   assert.deepEqual(Pricing.estimate('gemini-4-neon-xhigh', stats), neon);
   assert.deepEqual(Pricing.estimate('gemini-4-hydrogen-tiered-high', stats), hydrogen);
   assert.ok(Pricing.estimate('claude-sonnet-4-6-thinking', stats));
-  assert.equal(Pricing.estimate('gemini-4-unknown-high', stats), null);
+  assert.deepEqual(Pricing.estimate('cube/claude-sonnet-4-6:thinking', stats), Pricing.estimate('claude-sonnet-4-6', stats));
+  for (const model of ['gemini-4-unknown-high', 'agentrouter/gemini-4-carbon:unknown', 'relay/custom/gemini-4-carbon']) {
+    assert.equal(Pricing.estimate(model, stats), null);
+  }
 });
 
-test('Antigravity page renders empty state and recovers when transcript logs appear', async t => {
+test('Antigravity page recovers from empty state and filters mixed-provider usage, costs and exports', async t => {
   const f = fixture(t);
   const elements = new Map();
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      value: '', textContent: '', innerHTML: '', style: {}, hidden: id === 'desktopUsage',
-      classList: { add() {}, toggle() {} }, addEventListener() {}, removeAttribute() {}, setAttribute() {},
+      value: '', textContent: '', innerHTML: '', style: {}, hidden: id === 'desktopUsage', listeners: {},
+      classList: { add() {}, toggle() {} }, addEventListener(type, listener) { this.listeners[type] = listener; }, removeAttribute() {}, setAttribute() {},
     });
     return elements.get(id);
   }
@@ -190,7 +197,10 @@ test('Antigravity page renders empty state and recovers when transcript logs app
     setInterval() {}, setTimeout() {},
     fetch: async () => ({ ok: true, json: async () => emptyData }),
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8') + '\nglobalThis.updateFixture = value => { data = value; render(); };', context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8') + `
+    globalThis.updateFixture = value => { data = value; render(); };
+    download = rows => { globalThis.exportedRows = rows; };
+  `, context);
   await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(element('tokenEmpty').hidden, false);
@@ -198,12 +208,39 @@ test('Antigravity page renders empty state and recovers when transcript logs app
   assert.equal(element('export').disabled, true);
   assert.equal(element('pricingSource').textContent, 'Gemini Official Rates');
 
-  writeTranscript(f.brain, 'conv-live', [step(1, { input_tokens: 800000, cache_read_tokens: 200000, output_tokens: 100000 }, { created_at: new Date().toISOString() })]);
+  const usage = { input_tokens: 800000, cache_read_tokens: 200000, output_tokens: 100000 };
+  const timestamp = new Date().toISOString();
+  writeTranscript(f.brain, 'conv-live', [
+    step(1, usage, { created_at: timestamp }),
+    step(2, usage, { created_at: timestamp, model: 'agentrouter/gemini-4-carbon:high' }),
+  ]);
   const populated = new AntigravityUsageStore(f.root).scan(true);
   context.updateFixture(populated);
   assert.equal(element('tokenSections').hidden, false);
   assert.equal(element('tokenEmpty').hidden, true);
   assert.equal(element('export').disabled, false);
-  assert.equal(element('total').textContent, '1,100,000');
-  assert.equal(element('heroCost').textContent, '$1.96');
+  assert.equal(element('total').textContent, '2,200,000');
+  assert.equal(element('pricingCoverage').textContent, 'All priced');
+  assert.match(element('supplier').innerHTML, /value="Antigravity"/);
+  assert.match(element('supplier').innerHTML, /value="agentrouter"/);
+
+  for (const [supplier, model, cost, amount] of [
+    ['agentrouter', 'agentrouter/gemini-4-carbon:high', 5.24, '$5.24'],
+    ['Antigravity', 'gemini-4-hydrogen-high', 1.965, '$1.96'],
+  ]) {
+    element('supplier').value = supplier;
+    element('supplier').listeners.change();
+    assert.equal(element('total').textContent, '1,100,000');
+    assert.equal(element('heroCost').textContent, amount);
+    assert.ok(element('models').innerHTML.includes(model));
+    context.exportCsv();
+    assert.equal(context.exportedRows.length, 2);
+    assert.equal(context.exportedRows[1][4], model);
+    assert.equal(context.exportedRows[1][7], 1100000);
+    assert.equal(context.exportedRows[1][16], cost);
+    assert.equal(context.exportedRows[1].at(-1), supplier);
+    element('exportSummary').listeners.click();
+    assert.equal(context.exportedRows[1][3], 1100000);
+    assert.equal(context.exportedRows[1].at(-1), supplier);
+  }
 });

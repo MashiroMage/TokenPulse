@@ -45,6 +45,7 @@
 
 - **Token 核算与去重**：`总 Token = 输入 + 输出`（推理/思考计入输出），按 **UTC+8**（`Asia/Singapore`）划分日期。Claude 按消息/请求 ID 对分叉会话去重；Antigravity 按 `step_index` 去重（忽略 `chunks` 与 `transcript_full.jsonl`）；Codex 单独统计子代理用量，不重复计算复制的父会话历史，依据 `last_token_usage` 修正修订回退，并对真正的计数器重置分段累加。
 - **Codex 供应商识别**：`供应商/模型` 按首个 `/` 拆分（例如 `vendor/gpt-6.1-sol` 归入 `vendor` 并按 `gpt-6.1-sol` 计价），同时兼容 `google/models/gemini-4-hydrogen` 等命名。官方别名 `codex` → `openai`、`vertex` / `google-vertex` → `google` 自动归并；无前缀时沿用会话或 SQLite 元数据，缺失则归为未标注。
+- **Antigravity 供应商**按模型 ID 的前缀筛选，无前缀的记录归入 `Antigravity`。`agentrouter/gemini-4-carbon:high` 等带推理档位的模型按基础模型的官方单价估算。
 - **新模型单价更新** *（默认完全离线）*：
   - **面板按需同步**：点击 **Models & Cost / 模型与费用** 旁的 **Sync Rates / 同步单价**，从 LiteLLM 公开价格库（失败时回退 OpenRouter `/api/v1/models`）拉取内置表尚未收录的新发布官方模型至 `data/custom-rates.json`；内置核价条目始终优先。
   - **每周自动更新**：[`.github/workflows/sync-rates.yml`](.github/workflows/sync-rates.yml) 每周检查新模型并运行 `node --test`，测试通过后自动提交更新至默认分支。

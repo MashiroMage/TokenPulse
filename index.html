@@ -133,6 +133,7 @@
         body:not(.claude) .claude-only,
         body:not(.antigravity) .antigravity-only,
         body.claude .codex-only,
+        body.claude .supplier-filter,
         body.antigravity .codex-only { display: none !important }
 
         button, input, select { font: inherit; color: inherit }
@@ -747,7 +748,7 @@
                         <button data-range="month" data-i18n="rangeMonth">This Month</button>
                         <button data-range="all" data-i18n="rangeAll">All</button>
                     </div>
-                    <label class="supplier-filter codex-only" for="supplier"><span data-i18n="supplierLabel">Provider</span>
+                    <label class="supplier-filter" for="supplier"><span data-i18n="supplierLabel">Provider</span>
                         <select id="supplier">
                             <option value="">All Providers</option>
                         </select>
