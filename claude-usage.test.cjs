@@ -168,7 +168,7 @@ test('estimates read, 5-minute write, 1-hour write and output independently; unk
   const result = Pricing.estimateModels(new Map([['claude-sonnet-4-6', stats], ['relay-custom', stats]]));
   assert.equal(result.total, 34.35); assert.equal(result.unpricedTokens, 7e6); assert.equal(result.pricedTokens, 7e6);
   assert.equal(Pricing.estimate('relay-claude-sonnet-4-6', stats), null);
-  assert.equal(Pricing.estimate('claude-haiku-5-5', stats), null);
+  assert.equal(Pricing.estimate('claude-haiku-test-fixture', stats), null);
 });
 
 test('shared incremental reader preserves Codex cumulative-delta behavior', t => {
