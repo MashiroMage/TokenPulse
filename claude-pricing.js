@@ -13,6 +13,13 @@
     ...['4-6', '4-5', '4'].map(version => [`claude-sonnet-${version}`, 3, 0.3, 15]),
     ['claude-haiku-4-5', 1, 0.1, 5], ['claude-3-5-haiku', 0.8, 0.08, 4],
     // BEGIN SYNCED RATES
+    ['claude-haiku-5-5', 0.1, 0.01, 0.5],
+    ['claude-opus-4-5', 5, 0.5, 25],
+    ['claude-opus-4-6', 5, 0.5, 25],
+    ['claude-opus-4-7', 5, 0.5, 25],
+    ['claude-opus-4-8', 5, 0.5, 25],
+    ['claude-sonnet-4-5', 3, 0.3, 15],
+    ['claude-sonnet-4-6', 3, 0.3, 15],
     // END SYNCED RATES
   ].map(([model, input, cached, output]) => [model, Object.freeze({ input, cached, output, write: input * 1.25, write1h: input * 2 })])));
   let extraRates = Object.freeze({});
