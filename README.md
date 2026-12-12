@@ -54,6 +54,8 @@ Requires **Node.js 22.13 or newer**.
 
 Snapshots in `data/` store **only timestamps, model IDs, numeric counters, and basic task metadata**—never prompts, message bodies, tool outputs, cookies, or auth credentials. Because task titles and workspace paths can still carry project context, `.gitignore` excludes `data/`, logs, SQLite files, and CSV exports; avoid sharing snapshots or real CSV exports publicly.
 
+When Codex resumes from an earlier point, Token Pulse uses `history_base` to track each branch separately. Completed requests keep their original dates and shared history counts once. If a context compaction has its own `token_usage_record` and the cumulative counters stay unchanged, Token Pulse counts that request using its timestamp and model.
+
 Codex retains the numeric records it has already read so that removing an older log segment does not shift its usage into a newer date. Existing totals-only history remains readable, but records from logs already removed before the upgrade cannot be reconstructed.
 
 ## Project Structure

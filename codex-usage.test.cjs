@@ -319,6 +319,128 @@ test('genuine counter resets remain segmented, with or without last-usage report
   }
 });
 
+function continuationMeta(timestamp, base) {
+  const meta = counterMeta(timestamp);
+  meta.ordinal = base;
+  meta.payload.history_base = { thread_id: 'counter-test', end_ordinal_exclusive: base };
+  return meta;
+}
+const numberedEvent = (ordinal, ...args) => ({ ...counterEvent(...args), ordinal });
+
+test('interleaved Codex continuations keep requests on both sides of the rollback across reloads', t => {
+  const fixture = counterFixture(t);
+  const initial = 'cube/gpt-6.2-sol', resumed = 'codex/gpt-6.3-astra';
+  const primary = fixture.write('primary', [
+    counterMeta('2026-11-24T15:00:00Z'), counterModel(initial),
+    numberedEvent(10, '2026-11-24T15:01:00Z', usageCounts(1000, 800, 100), usageCounts(100, 80, 10)),
+    numberedEvent(20, '2026-11-24T15:02:00Z', usageCounts(1100, 860, 110), usageCounts(100, 60, 10)),
+    numberedEvent(30, '2026-11-24T15:03:00Z', usageCounts(1200, 920, 120), usageCounts(100, 60, 10)),
+    numberedEvent(40, '2026-11-24T16:02:00Z', usageCounts(1230, 940, 123), usageCounts(30, 20, 3)),
+  ]);
+  const continuation = fixture.write('continuation', [
+    continuationMeta('2026-11-24T16:00:00Z', 20), counterModel(resumed),
+    numberedEvent(25, '2026-11-24T16:01:00Z', usageCounts(1050, 840, 105), usageCounts(50, 40, 5)),
+    numberedEvent(30, '2026-11-24T16:03:00Z', usageCounts(1110, 890, 111), usageCounts(60, 50, 6)),
+  ]);
+  const sibling = fixture.write('sibling', [
+    continuationMeta('2026-11-24T16:04:00Z', 20), counterModel(resumed),
+    numberedEvent(25, '2026-11-24T16:05:00Z', usageCounts(1010, 807, 101)),
+  ]);
+  const open = () => new UsageStore(fixture.root, 'Asia/Singapore', fixture.history);
+  const store = open();
+  const check = report => {
+    assert.equal(report.diagnostics.counterResets, 0);
+    assert.equal(report.diagnostics.counterCorrections, 0);
+    assert.deepEqual(report.sessions[0].buckets.map(row => [row.day, row.model, row.input_tokens, row.cached_input_tokens, row.output_tokens]), [
+      ['2026-11-24', initial, 1200, 920, 120],
+      ['2026-11-25', resumed, 120, 97, 12],
+      ['2026-11-25', initial, 30, 20, 3],
+    ]);
+  };
+  check(store.scan(true));
+  check(store.scan(true));
+  for (const file of [primary, continuation, sibling]) fs.unlinkSync(file);
+  check(open().scan(true));
+});
+
+test('Codex continuation with one abandoned request is distinct from a correction after midnight', t => {
+  const fixture = counterFixture(t);
+  fixture.write('primary', [
+    counterMeta('2026-11-24T15:00:00Z'), counterModel('cube/gpt-6.2-sol'),
+    numberedEvent(10, '2026-11-24T15:01:00Z', usageCounts(1000, 800, 100)),
+    numberedEvent(20, '2026-11-24T15:02:00Z', usageCounts(1100, 860, 110), usageCounts(100, 60, 10)),
+  ]);
+  fixture.write('continuation', [
+    continuationMeta('2026-11-24T16:00:00Z', 15), counterModel('codex/gpt-6.3-astra'),
+    numberedEvent(23, '2026-11-24T16:01:00Z', usageCounts(1050, 840, 105), usageCounts(50, 40, 5)),
+  ]);
+  const result = new UsageStore(fixture.root).scan(true);
+  assert.equal(result.diagnostics.counterCorrections, 0);
+  assert.deepEqual(result.sessions[0].buckets.map(row => [row.day, row.input_tokens, row.output_tokens]), [
+    ['2026-11-24', 1100, 110], ['2026-11-25', 50, 5],
+  ]);
+});
+
+test('Codex continuation with a missing base counts only verifiable requests', t => {
+  const fixture = counterFixture(t);
+  const model = 'codex/gpt-6.3-astra';
+  fixture.write('other', [
+    counterMeta('2026-11-23T01:00:00Z'), counterModel(model),
+    numberedEvent(2, '2026-11-23T01:01:00Z', usageCounts(900, 750, 90)),
+  ]);
+  fixture.write('continuation', [
+    continuationMeta('2026-11-24T01:02:00Z', 2), counterModel(model),
+    numberedEvent(3, '2026-11-24T01:02:30Z', null, usageCounts(100, 80, 10)),
+    numberedEvent(4, '2026-11-24T01:03:00Z', usageCounts(1200, 950, 120), usageCounts(200, 150, 20)),
+    numberedEvent(5, '2026-11-24T01:04:00Z', usageCounts(1250, 980, 125), usageCounts(50, 30, 5)),
+  ]);
+  const result = new UsageStore(fixture.root).scan(true);
+  const bucket = result.sessions[0].buckets.find(row => row.day === '2026-11-24');
+  assert.deepEqual([bucket.input_tokens, bucket.cached_input_tokens, bucket.output_tokens], [350, 260, 35]);
+  assert.equal(result.diagnostics.counterResets, 0);
+});
+
+test('a lone Codex continuation preserves the cumulative history when the original file was already gone', t => {
+  const fixture = counterFixture(t);
+  fixture.write('only', [
+    continuationMeta('2026-11-24T01:02:00Z', 20), counterModel('cube/gpt-6.2-sol'),
+    numberedEvent(24, '2026-11-24T01:03:00Z', usageCounts(1200, 950, 120), usageCounts(200, 150, 20)),
+    numberedEvent(25, '2026-11-24T01:04:00Z', usageCounts(1250, 980, 125), usageCounts(50, 30, 5)),
+  ]);
+  const [bucket] = new UsageStore(fixture.root).scan(true).sessions[0].buckets;
+  assert.deepEqual([bucket.input_tokens, bucket.cached_input_tokens, bucket.output_tokens], [1250, 980, 125]);
+});
+
+test('Codex counts a compaction request once on its own day and model when counters stand still', t => {
+  const fixture = counterFixture(t);
+  const action = 'cube/gpt-6.2-sol', compact = 'codex/gpt-6.3-astra';
+  const record = (ordinal, timestamp, model, usage) => ({ type: 'token_usage_record', ordinal, timestamp, payload: { model, usage } });
+  const start = usageCounts(100, 60, 10), extra = usageCounts(50, 30, 5, 2), after = usageCounts(150, 90, 15, 2);
+  const file = fixture.write('compaction', [
+    counterMeta('2026-11-24T15:00:00Z'), counterModel(action),
+    record(1, '2026-11-24T15:01:00Z', action, start),
+    numberedEvent(2, '2026-11-24T15:01:01Z', start, start),
+    record(3, '2026-11-24T15:59:59Z', compact, extra),
+    { type: 'compacted', ordinal: 4 },
+    numberedEvent(5, '2026-11-24T16:00:00Z', start, usageCounts(0, 0, 0)),
+    numberedEvent(6, '2026-11-24T16:00:01Z', start, usageCounts(0, 0, 0)),
+    record(7, '2026-11-24T16:01:00Z', action, extra),
+    { type: 'compacted', ordinal: 8 },
+    numberedEvent(9, '2026-11-24T16:01:01Z', after, extra),
+    { type: 'compacted', ordinal: 10 },
+    numberedEvent(11, '2026-11-24T16:02:00Z', after, usageCounts(0, 0, 0)),
+  ]);
+  const scan = () => new UsageStore(fixture.root, 'Asia/Singapore', fixture.history).scan(true).sessions[0].buckets;
+  const buckets = scan();
+  assert.deepEqual(buckets.map(row => [row.day, row.model, row.input_tokens, row.cached_input_tokens, row.output_tokens, row.reasoning_output_tokens]), [
+    ['2026-11-24', action, 100, 60, 10, 0],
+    ['2026-11-24', compact, 50, 30, 5, 2],
+    ['2026-11-25', action, 50, 30, 5, 2],
+  ]);
+  fs.unlinkSync(file);
+  assert.deepEqual(scan(), buckets);
+});
+
 test('saved and live provider migration persists aliases without altering tokens or source logs', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-provider-migration-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

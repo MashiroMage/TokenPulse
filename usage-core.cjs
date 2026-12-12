@@ -60,11 +60,11 @@ function filesUnder(folder) {
 function newFileState(file) {
   const fallbackId = path.basename(file).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i)?.[0] || path.basename(file);
   return { offset: 0, carry: Buffer.alloc(0), model: '未知模型', metadata: { id: fallbackId }, hasSessionMeta: false,
-    subagentHistoryStart: null, snapshots: [], malformed: 0 };
+    subagentHistoryStart: null, historyBaseOrdinal: null, pendingUsage: null, compaction: null, snapshots: [], malformed: 0 };
 }
 function consumeLine(state, line) {
   // Ignore conversation bodies; retain only identity, model and usage fields.
-  if (!/"type"\s*:\s*"(?:session_meta|turn_context|token_count)"/.test(line)) return;
+  if (!/"type"\s*:\s*"(?:session_meta|turn_context|token_count|token_usage_record|compacted)"/.test(line)) return;
   let entry;
   try { entry = JSON.parse(line); } catch { state.malformed++; return; }
   const payload = entry.payload || {};
@@ -75,6 +75,8 @@ function consumeLine(state, line) {
     if (Number.isSafeInteger(payload.subagent_history_start_ordinal) && payload.subagent_history_start_ordinal >= 0) {
       state.subagentHistoryStart = payload.subagent_history_start_ordinal;
     }
+    const base = payload.history_base?.end_ordinal_exclusive;
+    if (Number.isSafeInteger(base) && base > 0) state.historyBaseOrdinal = base;
     state.metadata = {
       id: id || state.metadata.id,
       parentId: payload.parent_thread_id || payload.source?.subagent?.thread_spawn?.parent_thread_id || null,
@@ -87,13 +89,27 @@ function consumeLine(state, line) {
   if (state.subagentHistoryStart !== null && Number.isSafeInteger(entry.ordinal) && entry.ordinal < state.subagentHistoryStart) return;
   if (entry.type === 'turn_context') {
     if (payload.model) state.model = payload.model;
-  } else if (entry.type === 'event_msg' && payload.type === 'token_count' && payload.info) {
+  } else if (entry.type === 'token_usage_record') {
+    state.compaction = null;
+    state.pendingUsage = payload.usage && isTimestamp(entry.timestamp)
+      ? { timestamp: entry.timestamp, ordinal: entry.ordinal, model: payload.model || state.model, usage: normalize(payload.usage) } : null;
+  } else if (entry.type === 'compacted') {
+    const usage = state.pendingUsage;
+    state.compaction = usage && (!Number.isSafeInteger(usage.ordinal) || !Number.isSafeInteger(entry.ordinal)
+      || entry.ordinal === usage.ordinal + 1) ? usage : null;
+    state.pendingUsage = null;
+  } else if (entry.type === 'event_msg' && payload.type === 'token_count') {
     const info = payload.info;
-    if (!info.total_token_usage && !info.last_token_usage) return;
+    const compaction = state.compaction;
+    state.pendingUsage = state.compaction = null;
+    if (!info?.total_token_usage && !info?.last_token_usage) return;
     if (!isTimestamp(entry.timestamp)) { state.malformed++; return; }
     state.snapshots.push({ timestamp: entry.timestamp, ordinal: entry.ordinal ?? null, model: state.model,
       total: info.total_token_usage ? normalize(info.total_token_usage) : null,
-      last: info.last_token_usage ? normalize(info.last_token_usage) : null });
+      last: info.last_token_usage ? normalize(info.last_token_usage) : null,
+      ...(state.historyBaseOrdinal !== null ? { branchStart: state.snapshots[0]?.timestamp || entry.timestamp,
+        historyBaseOrdinal: state.historyBaseOrdinal } : {}),
+      ...(compaction ? { compaction } : {}) });
   }
 }
 function sameFile(left, right) {
@@ -145,6 +161,14 @@ function signature(snapshot) {
 function snapshotKey(snapshot) {
   return Number.isSafeInteger(snapshot.ordinal) ? JSON.stringify([snapshot.timestamp, snapshot.ordinal]) : signature(snapshot);
 }
+function branchBaseline(snapshot, priorTotals) {
+  const eligible = row => Number.isSafeInteger(row.ordinal) && row.ordinal < snapshot.historyBaseOrdinal;
+  const latest = priorTotals.findLast(eligible);
+  if (!latest || !snapshot.last || !snapshot.total) return latest?.total;
+  const matching = priorTotals.findLast(row => eligible(row)
+    && FIELDS.every(field => row.total[field] + snapshot.last[field] === snapshot.total[field]));
+  return (matching || latest).total;
+}
 function summarize(states, titles, timeZone, knownDuplicateOwners = new Map(), savedSnapshots = new Map()) {
   const sessions = new Map(savedSnapshots), liveIds = new Set();
   let malformed = 0;
@@ -173,22 +197,32 @@ function summarize(states, titles, timeZone, knownDuplicateOwners = new Map(), s
   let duplicates = 0, resets = 0, corrections = 0, missing = 0;
   const result = [];
   for (const { metadata, snapshots } of ordered) {
-    let previous = null, previousLast = null, previousBucket = null;
-    const buckets = new Map(), pending = [];
+    const buckets = new Map(), branches = new Map(), priorTotals = [];
     let latestAt = null, records = 0, estimatedRecords = 0;
     for (const snapshot of [...snapshots.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)
       || (Number.isSafeInteger(a.ordinal) && Number.isSafeInteger(b.ordinal) ? a.ordinal - b.ordinal : 0))) {
-      let delta, estimate, correction = false;
+      const key = snapshot.branchStart || '';
+      if (!branches.has(key)) {
+        const previous = key ? branchBaseline(snapshot, priorTotals) : null;
+        branches.set(key, { previous, previousLast: null, previousBucket: null, pending: [] });
+      }
+      const branch = branches.get(key);
+      let timestamp = snapshot.timestamp, model = snapshot.model;
+      let delta, estimate, correction = false, compaction = false;
       if (snapshot.total) {
-        const diff = difference(snapshot.total, previous, snapshot.last, previousLast);
-        previous = snapshot.total;
-        previousLast = snapshot.last;
-        delta = { ...diff.value };
+        const unanchored = key && !branch.previous && priorTotals.length > 0;
+        const previous = unanchored && !snapshot.last ? priorTotals.at(-1).total : branch.previous;
+        const diff = difference(snapshot.total, previous, snapshot.last, branch.previousLast);
+        priorTotals.push(snapshot);
+        compaction = snapshot.compaction && (unanchored || FIELDS.every(field => diff.value[field] === 0));
+        branch.previous = snapshot.total;
+        if (!compaction) branch.previousLast = snapshot.last;
+        delta = { ...(unanchored && snapshot.last ? snapshot.last : diff.value) };
         if (diff.reset) resets++;
         correction = diff.correction;
-        if (!correction && pending.length) {
-          if (!diff.reset) {
-            for (const item of pending) {
+        if (!correction && branch.pending.length) {
+          if (!diff.reset && !unanchored) {
+            for (const item of branch.pending) {
               let confirmedAny = false;
               for (const field of FIELDS) {
                 const confirmed = Math.min(delta[field], item.usage[field]);
@@ -196,40 +230,43 @@ function summarize(states, titles, timeZone, knownDuplicateOwners = new Map(), s
                 if (item.bucket) item.bucket[field] -= item.usage[field] - confirmed;
                 confirmedAny ||= confirmed > 0;
               }
-              if (confirmedAny) previousBucket = item.bucket;
+              if (confirmedAny) branch.previousBucket = item.bucket;
             }
           }
-          pending.length = 0;
+          branch.pending.length = 0;
+        }
+        if (compaction) {
+          ({ timestamp, model, usage: delta } = snapshot.compaction);
         }
       } else {
         delta = snapshot.last;
         estimate = { usage: delta, bucket: null };
-        pending.push(estimate);
+        branch.pending.push(estimate);
         estimatedRecords++;
       }
-      if (owners.get(signature(snapshot)) !== metadata.id) { duplicates++; previousBucket = null; continue; }
+      if (owners.get(signature(snapshot)) !== metadata.id) { duplicates++; branch.previousBucket = null; continue; }
       if (!delta || !FIELDS.some(k => delta[k] !== 0)) continue;
-      const day = dateKey(snapshot.timestamp, timeZone);
+      const day = dateKey(timestamp, timeZone);
       if (!day) continue;
       let bucket;
       if (correction) {
         // Attribute revisions to the original date/model, even across midnight
         // or a model switch. Copied history has no contribution to revise here.
-        if (!previousBucket) continue;
-        bucket = previousBucket;
+        if (!branch.previousBucket) continue;
+        bucket = branch.previousBucket;
         for (const field of FIELDS) bucket[field] = Math.max(0, bucket[field] + delta[field]);
         corrections++;
       } else {
-        const bucketId = `${day}|${snapshot.model}`;
-        if (!buckets.has(bucketId)) buckets.set(bucketId, { day, model: snapshot.model, ...blank(), updates: 0, latestAt: snapshot.timestamp });
+        const bucketId = `${day}|${model}`;
+        if (!buckets.has(bucketId)) buckets.set(bucketId, { day, model, ...blank(), updates: 0, latestAt: timestamp });
         bucket = buckets.get(bucketId);
         add(bucket, delta);
       }
-      if (snapshot.total) previousBucket = bucket;
+      if (snapshot.total && !compaction) branch.previousBucket = bucket;
       if (estimate) estimate.bucket = bucket;
       bucket.updates++;
-      bucket.latestAt = snapshot.timestamp;
-      latestAt = snapshot.timestamp;
+      bucket.latestAt = timestamp;
+      latestAt = timestamp;
       records++;
     }
     if (!records) missing++;
